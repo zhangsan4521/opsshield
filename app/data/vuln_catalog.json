@@ -1,0 +1,443 @@
+{
+  "catalog_version": "2026.12.25-v1.0",
+  "updated_at": "2026-12-25T00:00:00+08:00",
+  "description": "OpsShield 御盾多架构离线漏洞与安全基线库（覆盖银河麒麟 V10 RPM/DEB、Ubuntu、CentOS/Rocky、Windows Server 及核心中间件/系统组件）",
+  "advisories": [
+    {
+      "cve_id": "CVE-2024-7347",
+      "component": "nginx",
+      "cvss": 7.5,
+      "severity": "high",
+      "title": "Nginx ngx_http_mp4_module 越界读取拒绝服务漏洞",
+      "affected_below": "1.26.2",
+      "fixed_version": "1.26.3",
+      "backport_fixed": {
+        "ubuntu-22.04": "1.18.0-6ubuntu14.3",
+        "kylin-server-v10": "1.21.5-2.p05.ky10",
+        "centos-7": "1.20.1-10.el7"
+      },
+      "default_patch_level": "L1",
+      "cluster_patch_level": "L1",
+      "os_families": ["kylin-server", "kylin-desktop", "ubuntu", "centos", "rocky"],
+      "channels": {
+        "kylin-server": {
+          "repo_name": "Kylin V10 SP3 官方安全源 (update.cs2c.com.cn)",
+          "repo_url": "https://update.cs2c.com.cn/NS/V10/V10SP3/os/adv/lic/updates/{arch}/Packages/",
+          "package_template": "nginx-1.26.3-1.p02.ky10.{arch}.rpm",
+          "dependencies": ["nginx-filesystem-1.26.3-1.p02.ky10.noarch.rpm", "pcre2-10.35-2.ky10.{arch}.rpm"]
+        },
+        "ubuntu": {
+          "repo_name": "Ubuntu Security Official (security.ubuntu.com)",
+          "repo_url": "https://security.ubuntu.com/ubuntu/pool/main/n/nginx/",
+          "package_template": "nginx_1.18.0-6ubuntu14.5_{deb_arch}.deb",
+          "dependencies": ["nginx-common_1.18.0-6ubuntu14.5_all.deb", "nginx-core_1.18.0-6ubuntu14.5_{deb_arch}.deb"]
+        },
+        "default": {
+          "repo_name": "Nginx Official Stable Repo (nginx.org)",
+          "repo_url": "https://nginx.org/packages/mainline/",
+          "package_template": "nginx-1.26.3-1.{arch}.tar.gz",
+          "dependencies": []
+        }
+      },
+      "rationale": "锁定 1.26.x 稳定 LTS 分支（不跨破坏性主版），经漏洞库二次反查无已知中高危 CVE，支持 USR2 平滑热切二进制进程零连接中断。"
+    },
+    {
+      "cve_id": "CVE-2023-38408",
+      "component": "openssh",
+      "cvss": 9.8,
+      "severity": "critical",
+      "title": "OpenSSH ssh-agent PKCS#11 远程代码执行漏洞",
+      "affected_below": "9.3p2",
+      "fixed_version": "9.8p1",
+      "backport_fixed": {
+        "kylin-server-v10": "8.2p1-9.p18.ky10",
+        "kylin-desktop-v10": "8.9p1-3kylin0.10",
+        "ubuntu-22.04": "8.9p1-3ubuntu0.10",
+        "centos-7": "7.4p1-23.el7_9"
+      },
+      "default_patch_level": "L1",
+      "cluster_patch_level": "L1",
+      "os_families": ["kylin-server", "kylin-desktop", "ubuntu", "centos", "rocky"],
+      "channels": {
+        "kylin-server": {
+          "repo_name": "Kylin V10 SP3 官方安全更新源",
+          "repo_url": "https://update.cs2c.com.cn/NS/V10/V10SP3/os/adv/lic/updates/{arch}/Packages/",
+          "package_template": "openssh-server-8.2p1-9.p18.ky10.{arch}.rpm",
+          "dependencies": [
+            "openssh-8.2p1-9.p18.ky10.{arch}.rpm",
+            "openssh-clients-8.2p1-9.p18.ky10.{arch}.rpm",
+            "openssl-libs-1.1.1f-15.p19.ky10.{arch}.rpm"
+          ]
+        },
+        "kylin-desktop": {
+          "repo_name": "Kylin Desktop V10 官方安全源 (archive.kylinos.cn)",
+          "repo_url": "https://archive.kylinos.cn/kylin/KYLIN-ALL/pool/main/o/openssh/",
+          "package_template": "openssh-server_8.9p1-3kylin0.10_{deb_arch}.deb",
+          "dependencies": [
+            "openssh-client_8.9p1-3kylin0.10_{deb_arch}.deb",
+            "openssh-sftp-server_8.9p1-3kylin0.10_{deb_arch}.deb"
+          ]
+        },
+        "centos": {
+          "repo_name": "CentOS 7 Vault / OpenSSH Portable LTS 安全源",
+          "repo_url": "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/",
+          "package_template": "openssh-9.8p1-1.el7.{arch}.rpm",
+          "dependencies": [
+            "openssh-clients-9.8p1-1.el7.{arch}.rpm",
+            "openssh-server-9.8p1-1.el7.{arch}.rpm",
+            "openssl11-libs-1.1.1w-1.el7.{arch}.rpm"
+          ]
+        },
+        "default": {
+          "repo_name": "OpenSSH Official Portable Release",
+          "repo_url": "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/",
+          "package_template": "openssh-9.8p1.tar.gz",
+          "dependencies": []
+        }
+      },
+      "rationale": "优先匹配 OS 官方 Backport 安全修补版（麒麟 V10 保持 PAM/KYSEC 策略完全兼容，CentOS 7 采用兼容封装 9.8p1），升级前挂载 300s 防失联看门狗，已建 SSH 会话不断线。"
+    },
+    {
+      "cve_id": "CVE-2024-6387",
+      "component": "openssh",
+      "cvss": 8.1,
+      "severity": "high",
+      "title": "OpenSSH regreSSHion 信号处理竞争条件远程提权漏洞",
+      "affected_range": ["8.5p1", "9.8p1"],
+      "affected_below": "9.8p1",
+      "fixed_version": "9.8p1",
+      "backport_fixed": {
+        "kylin-desktop-v10": "8.9p1-3kylin0.10",
+        "ubuntu-22.04": "8.9p1-3ubuntu0.10"
+      },
+      "default_patch_level": "L1",
+      "cluster_patch_level": "L1",
+      "os_families": ["kylin-desktop", "ubuntu", "rocky"],
+      "channels": {
+        "kylin-desktop": {
+          "repo_name": "Kylin Desktop V10 官方安全源 (archive.kylinos.cn)",
+          "repo_url": "https://archive.kylinos.cn/kylin/KYLIN-ALL/pool/main/o/openssh/",
+          "package_template": "openssh-server_8.9p1-3kylin0.10_{deb_arch}.deb",
+          "dependencies": ["openssh-client_8.9p1-3kylin0.10_{deb_arch}.deb"]
+        },
+        "default": {
+          "repo_name": "OpenSSH Official Portable Release",
+          "repo_url": "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/",
+          "package_template": "openssh-9.8p1.tar.gz",
+          "dependencies": []
+        }
+      },
+      "rationale": "精确识别 8.5p1~9.7p1 区间受影响分支，升级至已修复 regreSSHion 的官方安全包并验证 sshd -t 语法。"
+    },
+    {
+      "cve_id": "CVE-2024-5535",
+      "component": "openssl",
+      "cvss": 8.1,
+      "severity": "high",
+      "title": "OpenSSL SSL_select_next_proto 缓冲区越界读取漏洞",
+      "affected_below": "1.1.1za",
+      "fixed_version": "1.1.1f-15.p19.ky10",
+      "branch_rules": [
+        {"prefix": "1.1.1", "affected_below": "1.1.1z", "fixed_version": "1.1.1f-15.p19.ky10"},
+        {"prefix": "3.0.", "affected_below": "3.0.15", "fixed_version": "3.0.15"}
+      ],
+      "backport_fixed": {
+        "kylin-server-v10": "1.1.1f-15.p19.ky10",
+        "ubuntu-22.04": "3.0.2-0ubuntu1.18"
+      },
+      "default_patch_level": "L1",
+      "cluster_patch_level": "L1",
+      "os_families": ["kylin-server", "kylin-desktop", "ubuntu", "centos", "rocky"],
+      "channels": {
+        "kylin-server": {
+          "repo_name": "Kylin V10 SP3 官方安全更新源",
+          "repo_url": "https://update.cs2c.com.cn/NS/V10/V10SP3/os/adv/lic/updates/{arch}/Packages/",
+          "package_template": "openssl-1.1.1f-15.p19.ky10.{arch}.rpm",
+          "dependencies": ["openssl-libs-1.1.1f-15.p19.ky10.{arch}.rpm"]
+        },
+        "ubuntu": {
+          "repo_name": "Ubuntu Security Official (security.ubuntu.com)",
+          "repo_url": "https://security.ubuntu.com/ubuntu/pool/main/o/openssl/",
+          "package_template": "libssl3_3.0.2-0ubuntu1.18_{deb_arch}.deb",
+          "dependencies": ["openssl_3.0.2-0ubuntu1.18_{deb_arch}.deb"]
+        },
+        "default": {
+          "repo_name": "OpenSSL Official Security Source",
+          "repo_url": "https://www.openssl.org/source/",
+          "package_template": "openssl-3.0.15.tar.gz",
+          "dependencies": []
+        }
+      },
+      "rationale": "保持同 ABI 分支（1.1.1 / 3.0）避免动态库 SONAME 变更导致依赖程序崩溃，更新后联动检测 /proc/<pid>/maps 并对关联进程执行优雅 reload。"
+    },
+    {
+      "cve_id": "CVE-2024-31449",
+      "component": "redis",
+      "cvss": 7.8,
+      "severity": "high",
+      "title": "Redis Lua bit 库栈缓冲区溢出远程代码执行漏洞",
+      "affected_below": "7.0.15",
+      "fixed_version": "7.0.15",
+      "branch_rules": [
+        {"prefix": "7.0.", "affected_below": "7.0.15", "fixed_version": "7.0.15"},
+        {"prefix": "5.0.", "affected_below": "5.0.14.2", "fixed_version": "7.0.15-win"}
+      ],
+      "backport_fixed": {},
+      "default_patch_level": "L3",
+      "cluster_patch_level": "L2",
+      "os_families": ["kylin-server", "kylin-desktop", "ubuntu", "centos", "rocky", "windows"],
+      "channels": {
+        "kylin-server": {
+          "repo_name": "Redis Official Stable / Kylin EPEL ARM64",
+          "repo_url": "https://download.redis.io/releases/",
+          "package_template": "redis-7.0.15-1.ky10.{arch}.rpm",
+          "dependencies": ["jemalloc-5.2.1-2.ky10.{arch}.rpm"]
+        },
+        "windows": {
+          "repo_name": "Redis Windows Official Maintained Release",
+          "repo_url": "https://github.com/redis-windows/redis-windows/releases/download/7.0.15/",
+          "package_template": "Redis-7.0.15-Windows-x64-msys2.zip",
+          "dependencies": []
+        },
+        "default": {
+          "repo_name": "Redis Official Release (download.redis.io)",
+          "repo_url": "https://download.redis.io/releases/",
+          "package_template": "redis-7.0.15.tar.gz",
+          "dependencies": []
+        }
+      },
+      "rationale": "同 7.0 LTS 维护线补丁（7.0.15），兼容原有 RDB/AOF 持久化协议；集群节点走 L2 摘流滚动，单机走 L3 软链原子蓝绿切换并先执行 BGSAVE 落盘。"
+    },
+    {
+      "cve_id": "CVE-2024-41110",
+      "component": "docker",
+      "cvss": 9.8,
+      "severity": "critical",
+      "title": "Docker Engine AuthZ 鉴权插件绕过严重漏洞",
+      "affected_below": "24.0.9",
+      "fixed_version": "24.0.9",
+      "backport_fixed": {},
+      "default_patch_level": "L3",
+      "cluster_patch_level": "L2",
+      "os_families": ["kylin-server", "kylin-desktop", "ubuntu", "centos", "rocky"],
+      "channels": {
+        "kylin-desktop": {
+          "repo_name": "Docker Official Static / DEB ARM64 Repo",
+          "repo_url": "https://download.docker.com/linux/ubuntu/dists/jammy/pool/stable/{deb_arch}/",
+          "package_template": "docker-ce_24.0.9-1~ubuntu.22.04~jammy_{deb_arch}.deb",
+          "dependencies": [
+            "docker-ce-cli_24.0.9-1~ubuntu.22.04~jammy_{deb_arch}.deb",
+            "containerd.io_1.6.33-1_{deb_arch}.deb"
+          ]
+        },
+        "default": {
+          "repo_name": "Docker Official Static Archive",
+          "repo_url": "https://download.docker.com/linux/static/stable/{arch}/",
+          "package_template": "docker-24.0.9.tgz",
+          "dependencies": []
+        }
+      },
+      "rationale": "停留在 24.0.x 稳定分支补齐 CVE-2024-41110 修复，避免 25/27 主版本 API 变更；升级前开启 live-restore=true 保持运行中容器不中断。"
+    },
+    {
+      "cve_id": "CVE-2024-7348",
+      "component": "postgresql",
+      "cvss": 8.8,
+      "severity": "high",
+      "title": "PostgreSQL pg_dump 竞态条件权限提升漏洞",
+      "affected_below": "14.13",
+      "fixed_version": "14.13",
+      "backport_fixed": {
+        "ubuntu-22.04": "14.13-0ubuntu0.22.04.1"
+      },
+      "default_patch_level": "L3",
+      "cluster_patch_level": "L2",
+      "os_families": ["kylin-server", "ubuntu", "centos", "rocky"],
+      "channels": {
+        "ubuntu": {
+          "repo_name": "Ubuntu Security / PGDG Official Repo",
+          "repo_url": "https://security.ubuntu.com/ubuntu/pool/main/p/postgresql-14/",
+          "package_template": "postgresql-14_14.13-0ubuntu0.22.04.1_{deb_arch}.deb",
+          "dependencies": [
+            "postgresql-client-14_14.13-0ubuntu0.22.04.1_{deb_arch}.deb",
+            "libpq5_14.13-0ubuntu0.22.04.1_{deb_arch}.deb"
+          ]
+        },
+        "default": {
+          "repo_name": "PostgreSQL Official PGDG",
+          "repo_url": "https://ftp.postgresql.org/pub/source/v14.13/",
+          "package_template": "postgresql-14.13.tar.gz",
+          "dependencies": []
+        }
+      },
+      "rationale": "同 14.x 小版本滚动升级无需 pg_upgrade 数据目录迁移，集群节点按从库→主从切换→原主库顺序实现 L2 对外零中断。"
+    },
+    {
+      "cve_id": "CVE-2024-38286",
+      "component": "tomcat",
+      "cvss": 7.5,
+      "severity": "high",
+      "title": "Apache Tomcat TLS 握手内存耗尽拒绝服务与请求走私组合漏洞",
+      "affected_below": "9.0.95",
+      "fixed_version": "9.0.96",
+      "backport_fixed": {},
+      "default_patch_level": "L3",
+      "cluster_patch_level": "L2",
+      "os_families": ["kylin-server", "ubuntu", "centos", "rocky", "windows"],
+      "channels": {
+        "default": {
+          "repo_name": "Apache Tomcat Official Archive (archive.apache.org)",
+          "repo_url": "https://archive.apache.org/dist/tomcat/tomcat-9/v9.0.96/bin/",
+          "package_template": "apache-tomcat-9.0.96.tar.gz",
+          "dependencies": []
+        }
+      },
+      "rationale": "保留 Tomcat 9.0.x javax.* 规范兼容（不强升 Tomcat 10 jakarta.* 导致业务包报错），采用独立目录解压 + 软链原子切换（L3），探针失败 10s 自动回退。"
+    },
+    {
+      "cve_id": "CVE-2024-21096",
+      "component": "mysql",
+      "cvss": 7.2,
+      "severity": "high",
+      "title": "Oracle MySQL Server 8.0 安全漏洞（含 mysqldump 注入风险）",
+      "affected_below": "8.0.37",
+      "fixed_version": "8.0.39",
+      "backport_fixed": {},
+      "default_patch_level": "L3",
+      "cluster_patch_level": "L2",
+      "os_families": ["kylin-server", "ubuntu", "centos", "rocky"],
+      "channels": {
+        "centos": {
+          "repo_name": "MySQL Official Community Yum Repo (repo.mysql.com)",
+          "repo_url": "https://repo.mysql.com/yum/mysql-8.0-community/el/7/{arch}/",
+          "package_template": "mysql-community-server-8.0.39-1.el7.{arch}.rpm",
+          "dependencies": [
+            "mysql-community-client-8.0.39-1.el7.{arch}.rpm",
+            "mysql-community-common-8.0.39-1.el7.{arch}.rpm",
+            "mysql-community-libs-8.0.39-1.el7.{arch}.rpm"
+          ]
+        },
+        "default": {
+          "repo_name": "MySQL Official Archive",
+          "repo_url": "https://dev.mysql.com/get/Downloads/MySQL-8.0/",
+          "package_template": "mysql-8.0.39-linux-glibc2.17-{arch}.tar.xz",
+          "dependencies": []
+        }
+      },
+      "rationale": "锁定 MySQL 8.0 长期维护线最新安全小版 8.0.39，兼容既有 SQL Mode 与存储引擎，升级前执行一致性配置及元数据快照。"
+    },
+    {
+      "cve_id": "CVE-2024-21147",
+      "component": "jdk",
+      "cvss": 7.4,
+      "severity": "high",
+      "title": "OpenJDK HotSpot C2 编译器范围检查绕过漏洞",
+      "affected_below": "17.0.12",
+      "fixed_version": "17.0.13",
+      "backport_fixed": {},
+      "default_patch_level": "L3",
+      "cluster_patch_level": "L2",
+      "os_families": ["kylin-server", "kylin-desktop", "ubuntu", "centos", "rocky", "windows"],
+      "channels": {
+        "default": {
+          "repo_name": "Eclipse Temurin / OpenJDK Official LTS",
+          "repo_url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.13+11/",
+          "package_template": "OpenJDK17U-jdk_{arch}_linux_hotspot_17.0.13_11.tar.gz",
+          "dependencies": []
+        }
+      },
+      "rationale": "同 JDK 17 LTS 分支小版升级，通过 JAVA_HOME 软链原子切换（L3）无破坏性影响。"
+    },
+    {
+      "cve_id": "CVE-2024-2961",
+      "component": "glibc",
+      "cvss": 8.8,
+      "severity": "high",
+      "title": "GNU C Library (glibc) iconv ISO-2022-CN-EXT 缓冲区溢出漏洞",
+      "affected_below": "2.28-99",
+      "fixed_version": "2.28-49.p15.ky10",
+      "backport_fixed": {
+        "kylin-server-v10": "2.28-49.p15.ky10",
+        "ubuntu-22.04": "2.35-0ubuntu3.8"
+      },
+      "default_patch_level": "L4",
+      "cluster_patch_level": "L4",
+      "os_families": ["kylin-server", "kylin-desktop", "ubuntu", "centos", "rocky"],
+      "channels": {
+        "kylin-server": {
+          "repo_name": "Kylin V10 SP3 官方安全更新源",
+          "repo_url": "https://update.cs2c.com.cn/NS/V10/V10SP3/os/adv/lic/updates/{arch}/Packages/",
+          "package_template": "glibc-2.28-49.p15.ky10.{arch}.rpm",
+          "dependencies": ["glibc-common-2.28-49.p15.ky10.{arch}.rpm"]
+        },
+        "default": {
+          "repo_name": "OS Official Security Repo",
+          "repo_url": "https://security.ubuntu.com/ubuntu/pool/main/g/glibc/",
+          "package_template": "libc6_2.35-0ubuntu3.8_{deb_arch}.deb",
+          "dependencies": []
+        }
+      },
+      "rationale": "底层核心 C 库升级涉及全系统进程内存映射，按 L4 策略静默预装（绝不自动重启主机），完成后转入待维护窗人工重启清单。"
+    },
+    {
+      "cve_id": "CVE-2024-1086",
+      "component": "kernel",
+      "cvss": 7.8,
+      "severity": "high",
+      "title": "Linux Kernel netfilter nf_tables 释放后重用本地提权漏洞",
+      "affected_below": "4.19.90-52.38",
+      "fixed_version": "4.19.90-52.38.v2207.ky10",
+      "backport_fixed": {
+        "kylin-server-v10": "4.19.90-52.38.v2207.ky10",
+        "ubuntu-22.04": "5.15.0-113.123"
+      },
+      "default_patch_level": "L4",
+      "cluster_patch_level": "L4",
+      "os_families": ["kylin-server", "ubuntu", "centos", "rocky"],
+      "channels": {
+        "kylin-server": {
+          "repo_name": "Kylin V10 SP3 官方内核安全源",
+          "repo_url": "https://update.cs2c.com.cn/NS/V10/V10SP3/os/adv/lic/updates/{arch}/Packages/",
+          "package_template": "kernel-4.19.90-52.38.v2207.ky10.{arch}.rpm",
+          "dependencies": ["kernel-core-4.19.90-52.38.v2207.ky10.{arch}.rpm"]
+        },
+        "default": {
+          "repo_name": "OS Official Kernel Repo",
+          "repo_url": "https://security.ubuntu.com/ubuntu/pool/main/l/linux/",
+          "package_template": "linux-image-generic.deb",
+          "dependencies": []
+        }
+      },
+      "rationale": "内核补丁采用并行安装新内核槽位（rpm -ivh / apt install），严禁触发自动重启，待业务维护窗口由运维人员人工重启切换。"
+    },
+    {
+      "cve_id": "CVE-2024-30078",
+      "component": "windows-kb",
+      "cvss": 8.8,
+      "severity": "critical",
+      "title": "Windows Server 2019 缺失安全累积更新 KB5039217（含内核与网络栈高危修复）",
+      "required_kb": "KB5039217",
+      "affected_below": "17763.5936",
+      "fixed_version": "KB5039217 (Build 17763.5936)",
+      "backport_fixed": {},
+      "default_patch_level": "L4",
+      "cluster_patch_level": "L4",
+      "os_families": ["windows"],
+      "channels": {
+        "windows": {
+          "repo_name": "Microsoft Update Catalog (catalog.update.microsoft.com)",
+          "repo_url": "https://catalog.s.download.windowsupdate.com/c/msdownload/update/software/secu/2024/06/",
+          "package_template": "windows10.0-kb5039217-x64_secu.msu",
+          "dependencies": ["windows10.0-kb5005112-x64_ssu.msu"]
+        },
+        "default": {
+          "repo_name": "Microsoft Update Catalog",
+          "repo_url": "https://www.catalog.update.microsoft.com/Search.aspx?q=KB5039217",
+          "package_template": "windows10.0-kb5039217-x64.msu",
+          "dependencies": []
+        }
+      },
+      "rationale": "Microsoft 官方 2024-06 累积安全更新（自动附带前置 SSU 补丁），统一使用 wusa.exe /quiet /norestart 静默预装，绝对禁止自动重启业务机。"
+    }
+  ]
+}

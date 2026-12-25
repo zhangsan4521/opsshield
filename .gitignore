@@ -1,9 +1,11 @@
 ﻿__pycache__/
 *.py[cod]
 .venv/
+.pytest_cache/
 data/*.db*
 data/packages/
 data/backups/
+data/_*/
 dist/
 build/
 *.egg-info/

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpsShield · 御盾 — 多架构漏洞扫描与离线平滑热修复平台</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand" id="brandHome" title="返回安全态势总览">
+          <div class="brand-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2.5L4.5 5.8v5.7c0 4.9 3.2 9.4 7.5 10.7 4.3-1.3 7.5-5.8 7.5-10.7V5.8L12 2.5z"/>
+              <path d="M9.2 12.1l2 2 3.8-4.1"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">OpsShield 御盾</span>
+            <span class="brand-sub">多架构漏洞扫描与离线平滑热修复平台</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dual Work Mode Switcher -->
+      <div class="mode-switcher" role="tablist" aria-label="工作模式切换">
+        <button class="mode-btn active" data-mode="intranet" role="tab" aria-selected="true">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="7" rx="1.5"/>
+            <rect x="2" y="14" width="20" height="7" rx="1.5"/>
+            <circle cx="6" cy="6.5" r="1" fill="currentColor"/>
+            <circle cx="6" cy="17.5" r="1" fill="currentColor"/>
+          </svg>
+          <span>模式 A：内网扫描与平滑热修复</span>
+          <span class="mode-tag">离线端</span>
+        </button>
+        <button class="mode-btn" data-mode="online" role="tab" aria-selected="false">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>模式 B：联网智能批量备包工坊</span>
+          <span class="mode-tag">外网端</span>
+        </button>
+      </div>
+
+      <div class="topbar-right">
+        <span class="safety-pill" title="扫描 100% 只读 · 凭证脱敏 · L4 严禁自动重启">
+          <span class="dot-live"></span>
+          <span>零重启安全硬锁已启用</span>
+        </span>
+        <button class="btn btn-primary btn-sm" id="btnQuickScan">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+          </svg>
+          <span>一键全量扫描</span>
+        </button>
+        <button class="icon-btn" id="btnThemeToggle" title="切换浅色 / 深邃暗黑主题" aria-label="切换主题">
+          <svg id="themeIconSun" class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.2M12 19.8V22M4.93 4.93l1.55 1.55M17.52 17.52l1.55 1.55M2 12h2.2M19.8 12H22M4.93 19.07l1.55-1.55M17.52 6.48l1.55-1.55"/>
+          </svg>
+          <svg id="themeIconMoon" class="icon-sm hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace-body">
+      <!-- Left Navigation Rail -->
+      <aside class="sidebar">
+        <nav class="nav-list" aria-label="主导航">
+          <div class="nav-group-label">安全态势与资产</div>
+          <button class="nav-item active" data-view="dashboard">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>
+              <rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>
+            </svg>
+            <span>安全态势总览</span>
+          </button>
+          <button class="nav-item" data-view="assets">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="6" rx="1.5"/><rect x="2" y="14" width="20" height="6" rx="1.5"/>
+              <line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/>
+            </svg>
+            <span>多架构资产中心</span>
+            <span class="nav-badge" id="navHostCount">5</span>
+          </button>
+          <button class="nav-item" data-view="scanner">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <path d="M12 8v4"/><path d="M12 16h.01"/>
+            </svg>
+            <span>漏洞扫描与清单</span>
+            <span class="nav-badge badge-danger" id="navOpenVulnCount">0</span>
+          </button>
+
+          <div class="nav-group-label">外网备包与离线热修</div>
+          <button class="nav-item" data-view="workshop">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>
+            </svg>
+            <span>联网智能备包工坊</span>
+          </button>
+          <button class="nav-item" data-view="patcher">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+            </svg>
+            <span>离线平滑热修复</span>
+            <span class="nav-badge badge-blue" id="navBundleCount">0</span>
+          </button>
+          <button class="nav-item" data-view="rollback">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/>
+              <polyline points="12 7 12 12 15 14"/>
+            </svg>
+            <span>回滚快照与审计</span>
+            <span class="nav-badge" id="navSnapCount">0</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-meta-row">
+            <span>离线漏洞基线</span>
+            <span class="mono" id="sidebarCatalogVer">v1.0</span>
+          </div>
+          <div class="sidebar-meta-row">
+            <span>最近扫描</span>
+            <span class="mono" id="sidebarLastScan">--</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Stage -->
+      <main class="main-stage">
+        <!-- Contextual Work Mode Banner -->
+        <div class="mode-banner" id="modeBanner">
+          <div class="mode-banner-content">
+            <span class="mode-banner-dot"></span>
+            <span id="modeBannerText">当前处于【模式 A：内网离线端】— 推荐流转：只读扫描多架构资产 → 导出脱敏需求清单 → 导入离线升级包 → L1-L4 分级平滑热修复与一键回滚。</span>
+          </div>
+          <button class="btn btn-ghost btn-xs" id="btnModeBannerAction">前往离线热修复</button>
+        </div>
+
+        <!-- Active View Container -->
+        <div class="view-container" id="viewContainer">
+          <div class="loading-state">正在加载 OpsShield 御盾安全态势数据...</div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Right Slide-over Drawer (Host Details / Script Inspection) -->
+  <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+  <aside class="drawer hidden" id="detailDrawer" aria-hidden="true">
+    <div class="drawer-header">
+      <div>
+        <h3 id="drawerTitle">详情</h3>
+        <p class="text-muted text-xs" id="drawerSubtitle"></p>
+      </div>
+      <button class="icon-btn" id="btnCloseDrawer" aria-label="关闭抽屉">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </aside>
+
+  <!-- Generic Modal (Host Form / 6-Step Pipeline Execution / Manifest Preview) -->
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal-card" id="modalCard" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div>
+          <h3 id="modalTitle">操作面板</h3>
+          <p class="text-muted text-xs" id="modalSubtitle"></p>
+        </div>
+        <button class="icon-btn" id="btnCloseModal" aria-label="关闭窗口">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-footer" id="modalFooter"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/views-core.js"></script>
+  <script src="/static/js/views-ops.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

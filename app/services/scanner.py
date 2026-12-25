@@ -1,0 +1,671 @@
+"""Agentless multi-architecture vulnerability scanner, OS/KYSEC fingerprinter, backport analyzer & stale memory .so detector."""
+
+from __future__ import annotations
+
+import json
+import platform
+import re
+import socket
+import subprocess
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from app.database import add_audit_log, get_conn, get_data_dir, now_iso, redact_text, serialize_host
+
+DEFAULT_CATALOG_PATH = Path(__file__).resolve().parent.parent / "data" / "vuln_catalog.json"
+
+
+def _custom_catalog_path() -> Path:
+    return get_data_dir() / "custom_vuln_catalog.json"
+
+
+def load_vuln_catalog() -> Dict[str, Any]:
+    custom = _custom_catalog_path()
+    if custom.exists():
+        try:
+            return json.loads(custom.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return json.loads(DEFAULT_CATALOG_PATH.read_text(encoding="utf-8"))
+
+
+def save_custom_catalog(catalog: Dict[str, Any]) -> Dict[str, Any]:
+    if "advisories" not in catalog or not isinstance(catalog["advisories"], list):
+        raise ValueError("漏洞库 JSON 缺少 advisories 数组字段")
+    custom = _custom_catalog_path()
+    custom.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
+    add_audit_log(
+        category="scan",
+        action="导入离线漏洞库",
+        target=catalog.get("catalog_version", "custom"),
+        result="success",
+        detail={"advisories_count": len(catalog["advisories"])},
+    )
+    return catalog
+
+
+def parse_version_tuple(version_str: str) -> Tuple[Any, ...]:
+    """Parse flexible Linux/Windows/OpenSSH/OpenSSL version strings into comparable tokens."""
+    if not version_str:
+        return (0,)
+    # Extract leading numeric/alpha version core before distro suffix if needed
+    tokens = re.findall(r"\d+|[a-zA-Z]+", version_str.lower())
+    parsed: List[Any] = []
+    for tok in tokens:
+        if tok.isdigit():
+            parsed.append((0, int(tok)))
+        else:
+            parsed.append((1, tok))
+    return tuple(parsed)
+
+
+def _strip_distro_release(version_str: str) -> str:
+    """Return upstream base version before '-' (e.g. '1.18.0-6ubuntu14.3' -> '1.18.0')."""
+    return version_str.split("-")[0].strip()
+
+
+def compare_versions(v1: str, v2: str) -> int:
+    """Return -1 if v1 < v2, 0 if equal, 1 if v1 > v2."""
+    t1 = parse_version_tuple(v1)
+    t2 = parse_version_tuple(v2)
+    # Pad shorter tuple for fair numeric comparison
+    max_len = max(len(t1), len(t2))
+    p1 = list(t1) + [(0, 0)] * (max_len - len(t1))
+    p2 = list(t2) + [(0, 0)] * (max_len - len(t2))
+    for a, b in zip(p1, p2):
+        if a == b:
+            continue
+        if a[0] == b[0]:
+            return -1 if a[1] < b[1] else 1
+        # Numeric vs alpha: e.g. '1.1.1f' vs '1.1.1z', or 'p1' vs release
+        return -1 if a[0] < b[0] else 1
+    return 0
+
+
+def _os_backport_key(os_family: str, os_version: str) -> str:
+    fam = (os_family or "").lower()
+    ver = (os_version or "").lower()
+    if fam == "ubuntu":
+        m = re.search(r"(\d+\.\d+)", ver)
+        return f"ubuntu-{m.group(1)}" if m else "ubuntu-22.04"
+    if fam == "kylin-server":
+        return "kylin-server-v10"
+    if fam == "kylin-desktop":
+        return "kylin-desktop-v10"
+    if fam == "centos":
+        m = re.search(r"(\d+)", ver)
+        return f"centos-{m.group(1)}" if m else "centos-7"
+    return fam
+
+
+def _resolve_patch_level(advisory: Dict[str, Any], topology: str) -> str:
+    if topology in ("cluster_node", "lb_node"):
+        return advisory.get("cluster_patch_level") or advisory.get("default_patch_level", "L2")
+    return advisory.get("default_patch_level", "L3")
+
+
+PATCH_STRATEGY_LABELS = {
+    "L1": "L1 真热修复（零中断平滑热切 / 防失联看门狗）",
+    "L2": "L2 集群滚动升级（节点摘流→升级→探针恢复→挂回，对外零中断）",
+    "L3": "L3 软链蓝绿秒级切换（原子 ln -sfn + 10s 探针异常自动回退）",
+    "L4": "L4 静默预装待维护窗重启（严禁自动重启业务机）",
+}
+
+
+def collect_local_host_fingerprint() -> Dict[str, Any]:
+    """100% read-only local machine inspection (Windows / Linux)."""
+    sys_name = platform.system().lower()
+    machine = platform.machine().lower()
+    arch = "aarch64" if machine in ("arm64", "aarch64") else "x86_64"
+    components: List[Dict[str, Any]] = [
+        {
+            "name": "python",
+            "version": platform.python_version(),
+            "source": "本机运行环境(只读采集)",
+            "service": "runtime",
+            "port": 0,
+        }
+    ]
+    os_family = "windows" if sys_name == "windows" else "ubuntu"
+    os_name = f"{platform.system()} {platform.release()}"
+    os_version = platform.version()
+    pkg_manager = "msu" if sys_name == "windows" else "deb"
+    kysec_mode = "n/a"
+    glibc_version = "N/A (Win32)" if sys_name == "windows" else ""
+    kernel_version = platform.version()
+
+    if sys_name == "windows":
+        installed_kbs: List[str] = []
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "(Get-HotFix | Select-Object -ExpandProperty HotFixID) -join ','"],
+                capture_output=True,
+                text=True,
+                timeout=6,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                installed_kbs = [kb.strip() for kb in proc.stdout.strip().split(",") if kb.strip()]
+        except Exception:
+            pass
+        components.append(
+            {
+                "name": "windows-kb",
+                "version": platform.version(),
+                "source": f"Windows HotFix (已装 {len(installed_kbs)} 个补丁)",
+                "service": "wuauserv",
+                "port": 0,
+                "installed_kbs": installed_kbs[:30],
+            }
+        )
+    else:
+        # Read-only Linux fingerprint
+        os_release = Path("/etc/os-release")
+        if os_release.exists():
+            txt = os_release.read_text(encoding="utf-8", errors="ignore")
+            m_name = re.search(r'PRETTY_NAME="([^"]+)"', txt)
+            if m_name:
+                os_name = m_name.group(1)
+            if "kylin" in txt.lower():
+                if Path("/usr/bin/rpm").exists():
+                    os_family, pkg_manager = "kylin-server", "rpm"
+                else:
+                    os_family, pkg_manager = "kylin-desktop", "deb"
+            elif "centos" in txt.lower():
+                os_family, pkg_manager = "centos", "rpm"
+            elif "rocky" in txt.lower():
+                os_family, pkg_manager = "rocky", "rpm"
+
+    return {
+        "os_family": os_family,
+        "os_name": os_name,
+        "os_version": os_version,
+        "arch": arch,
+        "pkg_manager": pkg_manager,
+        "kysec_mode": kysec_mode,
+        "glibc_version": glibc_version,
+        "kernel_version": kernel_version,
+        "installed_components": components,
+        "runtime_maps": [],
+    }
+
+
+def _collect_ssh_readonly(host: Dict[str, Any]) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """Read-only Paramiko SSH fingerprint & installed component collector."""
+    try:
+        import paramiko
+    except ImportError:
+        return False, "缺少 paramiko 依赖，无法执行 SSH 扫描", None
+
+    client = paramiko.SSHClient()
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        connect_kwargs: Dict[str, Any] = {
+            "hostname": host["ip"],
+            "port": int(host.get("port") or 22),
+            "username": host.get("username") or "root",
+            "timeout": 5,
+            "banner_timeout": 5,
+            "auth_timeout": 5,
+        }
+        secret = host.get("_raw_secret", "")
+        if host.get("auth_type") == "key" and secret:
+            if Path(secret).exists():
+                connect_kwargs["key_filename"] = secret
+            else:
+                import io
+                connect_kwargs["pkey"] = paramiko.RSAKey.from_private_key(io.StringIO(secret))
+        elif secret:
+            connect_kwargs["password"] = secret
+
+        client.connect(**connect_kwargs)
+
+        def run_ro(cmd: str) -> str:
+            _, stdout, _ = client.exec_command(cmd, timeout=8)
+            return stdout.read().decode("utf-8", errors="ignore").strip()
+
+        arch = run_ro("uname -m") or host.get("arch", "x86_64")
+        kernel = run_ro("uname -r") or host.get("kernel_version", "")
+        os_rel = run_ro("cat /etc/os-release 2>/dev/null || true")
+        kysec = run_ro("getstatus 2>/dev/null | head -n 3 || echo n/a")
+        glibc = run_ro("ldd --version 2>/dev/null | head -n 1 || true")
+
+        # Distinguish Kylin Server (RPM) vs Kylin Desktop (DEB)
+        has_rpm = bool(run_ro("command -v rpm 2>/dev/null"))
+        has_dpkg = bool(run_ro("command -v dpkg-query 2>/dev/null"))
+        pkg_manager = "rpm" if has_rpm and not has_dpkg else ("deb" if has_dpkg else host.get("pkg_manager", "rpm"))
+        os_family = host.get("os_family", "ubuntu")
+        if "kylin" in os_rel.lower():
+            os_family = "kylin-server" if pkg_manager == "rpm" else "kylin-desktop"
+        elif "ubuntu" in os_rel.lower():
+            os_family = "ubuntu"
+        elif "centos" in os_rel.lower():
+            os_family = "centos"
+        elif "rocky" in os_rel.lower():
+            os_family = "rocky"
+
+        # Collect versions of key components (strictly read-only)
+        target_pkgs = ["nginx", "openssh-server", "openssh", "openssl", "redis", "docker-ce", "postgresql", "mysql-community-server", "glibc"]
+        installed: List[Dict[str, Any]] = []
+        if pkg_manager == "rpm":
+            raw_pkgs = run_ro("rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' 2>/dev/null | grep -iE 'nginx|openssh|openssl|redis|docker|postgres|mysql|tomcat|glibc' | head -n 40")
+        else:
+            raw_pkgs = run_ro("dpkg-query -W -f='${Package}\t${Version}\n' 2>/dev/null | grep -iE 'nginx|openssh|openssl|libssl|redis|docker|postgres|mysql|tomcat|libc6' | head -n 40")
+
+        seen = set()
+        for line in raw_pkgs.splitlines():
+            parts = line.split("\t")
+            if len(parts) != 2:
+                continue
+            pkg_name, pkg_ver = parts[0].lower(), parts[1].strip()
+            for norm in ("nginx", "openssh", "openssl", "redis", "docker", "postgresql", "mysql", "tomcat", "glibc"):
+                if norm in pkg_name and norm not in seen:
+                    seen.add(norm)
+                    installed.append({
+                        "name": norm,
+                        "version": pkg_ver,
+                        "source": f"系统源包({pkg_manager.upper()})",
+                        "service": norm,
+                        "port": 0,
+                    })
+
+        # Check stale deleted libssl.so in /proc/<pid>/maps (100% read-only)
+        stale_raw = run_ro("grep -l 'libssl.*deleted' /proc/[0-9]*/maps 2>/dev/null | head -n 10 || true")
+        runtime_maps: List[Dict[str, Any]] = []
+        for path in stale_raw.splitlines():
+            m = re.search(r"/proc/(\d+)/maps", path)
+            if m:
+                pid = int(m.group(1))
+                comm = run_ro(f"cat /proc/{pid}/comm 2>/dev/null || echo unknown")
+                runtime_maps.append({
+                    "pid": pid,
+                    "process": comm,
+                    "component": "openssl",
+                    "mapped_lib": "libssl.so (deleted)",
+                    "loaded_version": "old-in-memory",
+                    "disk_version": "updated-on-disk",
+                    "cve_id": "CVE-2024-5535",
+                })
+
+        return True, "SSH 只读指纹与漏洞基线采集成功", {
+            "os_family": os_family,
+            "arch": "aarch64" if "aarch64" in arch or "arm64" in arch else "x86_64",
+            "pkg_manager": pkg_manager,
+            "kernel_version": kernel,
+            "glibc_version": glibc[:60] if glibc else host.get("glibc_version", ""),
+            "kysec_mode": "enforcing" if "enforcing" in kysec.lower() or "on" in kysec.lower() else ("softmode" if "soft" in kysec.lower() else "n/a"),
+            "installed_components": installed if installed else host.get("installed_components", []),
+            "runtime_maps": runtime_maps,
+        }
+    except Exception as exc:
+        return False, redact_text(f"SSH 连接失败: {exc}"), None
+    finally:
+        client.close()
+
+
+def test_host_connection(host_row: Dict[str, Any]) -> Dict[str, Any]:
+    """Test read-only reachability for mock / local / ssh / winrm hosts."""
+    proto = host_row.get("protocol", "mock")
+    if proto == "mock":
+        return {
+            "ok": True,
+            "protocol": "mock",
+            "latency_ms": 8,
+            "message": f"仿真节点 {host_row['name']} ({host_row['arch']}/{host_row['pkg_manager'].upper()}) 连接探测正常（只读模式）",
+        }
+    if proto == "local":
+        fp = collect_local_host_fingerprint()
+        return {
+            "ok": True,
+            "protocol": "local",
+            "latency_ms": 4,
+            "message": f"本机只读自检就绪：{fp['os_name']} ({fp['arch']})",
+            "fingerprint": fp,
+        }
+    if proto == "ssh":
+        ok, msg, fp = _collect_ssh_readonly(host_row)
+        return {"ok": ok, "protocol": "ssh", "message": msg, "fingerprint": fp}
+    if proto == "winrm":
+        # Non-intrusive TCP port probe for WinRM 5985/5986
+        try:
+            with socket.create_connection((host_row["ip"], int(host_row.get("port") or 5985)), timeout=3):
+                return {"ok": True, "protocol": "winrm", "message": f"WinRM 端口 {host_row['ip']}:{host_row.get('port', 5985)} 连通正常（只读探测）"}
+        except Exception as exc:
+            return {"ok": False, "protocol": "winrm", "message": redact_text(f"WinRM 端口不可达: {exc}")}
+    return {"ok": False, "protocol": proto, "message": "未知协议类型"}
+
+
+def evaluate_host_findings(host: Dict[str, Any], catalog: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Evaluate installed components + runtime memory maps against the vulnerability catalog."""
+    findings: List[Dict[str, Any]] = []
+    os_family = host["os_family"]
+    os_version = host["os_version"]
+    arch = host["arch"]
+    pkg_manager = host["pkg_manager"]
+    topology = host["topology"]
+    bp_key = _os_backport_key(os_family, os_version)
+    components = host.get("installed_components") or []
+    runtime_maps = host.get("runtime_maps") or []
+    advisories = catalog.get("advisories", [])
+
+    comp_map = {c["name"].lower(): c for c in components}
+
+    for adv in advisories:
+        if os_family not in adv.get("os_families", []):
+            continue
+        comp_name = adv["component"].lower()
+        comp = comp_map.get(comp_name)
+        if not comp:
+            continue
+
+        cur_ver = str(comp.get("version", ""))
+        cve_id = adv["cve_id"]
+        cvss = float(adv.get("cvss", 7.0))
+        severity = adv.get("severity", "high")
+        patch_level = _resolve_patch_level(adv, topology)
+        strategy_label = PATCH_STRATEGY_LABELS.get(patch_level, patch_level)
+
+        # Special handling for Windows KB cumulative update
+        if comp_name == "windows-kb":
+            req_kb = adv.get("required_kb", "")
+            installed_kbs = [k.upper() for k in comp.get("installed_kbs", [])]
+            if req_kb and req_kb.upper() not in installed_kbs and compare_versions(cur_ver, adv["affected_below"]) < 0:
+                findings.append({
+                    "host_id": host["id"],
+                    "cve_id": cve_id,
+                    "cvss": cvss,
+                    "severity": severity,
+                    "component": comp_name,
+                    "current_version": f"{cur_ver} (缺 {req_kb})",
+                    "target_version": adv["fixed_version"],
+                    "finding_type": "vuln",
+                    "patch_level": "L4",
+                    "patch_strategy": PATCH_STRATEGY_LABELS["L4"],
+                    "status": "open",
+                    "reason": f"{adv['title']}。当前系统未安装 {req_kb}，需通过 wusa.exe /quiet /norestart 静默预装（绝不自动重启）。",
+                    "memory_pids": [],
+                    "os_family": os_family,
+                    "arch": arch,
+                    "pkg_manager": pkg_manager,
+                })
+            continue
+
+        # 1. Check OS Backport Fixed Threshold first (Anti-false-positive!)
+        backport_map = adv.get("backport_fixed") or {}
+        bp_fixed = backport_map.get(bp_key)
+        if bp_fixed:
+            cur_base = _strip_distro_release(cur_ver)
+            bp_base = _strip_distro_release(bp_fixed)
+            # Same distro base branch and release >= backport fixed version
+            if cur_base == bp_base and "-" in cur_ver and compare_versions(cur_ver, bp_fixed) >= 0:
+                # Check if stale memory .so exists for this component
+                stale_entries = [m for m in runtime_maps if m.get("component", "").lower() == comp_name]
+                if stale_entries:
+                    pids_info = [
+                        f"PID {e['pid']} ({e['process']}) -> {e['mapped_lib']}"
+                        for e in stale_entries
+                    ]
+                    findings.append({
+                        "host_id": host["id"],
+                        "cve_id": cve_id,
+                        "cvss": cvss,
+                        "severity": severity,
+                        "component": comp_name,
+                        "current_version": f"{cur_ver} [内存旧库未重载]",
+                        "target_version": f"{cur_ver} (优雅 reload 生效)",
+                        "finding_type": "stale_memory_so",
+                        "patch_level": "L1",
+                        "patch_strategy": "L1 进程内存重载（优雅 reload / HUP 释放旧 .so，零中断）",
+                        "status": "open",
+                        "reason": f"磁盘包已更新至安全版 {cur_ver}，但检测到运行中进程内存仍映射旧动态库：{'; '.join(pids_info)}，属于假修复告警，需对关联进程执行优雅 reload 生效。",
+                        "memory_pids": stale_entries,
+                        "os_family": os_family,
+                        "arch": arch,
+                        "pkg_manager": pkg_manager,
+                    })
+                else:
+                    findings.append({
+                        "host_id": host["id"],
+                        "cve_id": cve_id,
+                        "cvss": cvss,
+                        "severity": "low",
+                        "component": comp_name,
+                        "current_version": cur_ver,
+                        "target_version": cur_ver,
+                        "finding_type": "backport_fixed",
+                        "patch_level": "L1",
+                        "patch_strategy": "发行版安全回移植已修复（免升级）",
+                        "status": "safe_backport",
+                        "reason": f"版本号虽为旧主干分支 ({cur_base})，但发行版安全补丁 {cur_ver} 已满足回移植修复阈值 ({bp_fixed})，已免疫 {cve_id}，免升级防误报。",
+                        "memory_pids": [],
+                        "os_family": os_family,
+                        "arch": arch,
+                        "pkg_manager": pkg_manager,
+                    })
+                continue
+
+        # 2. Check affected range or branch rules
+        is_vulnerable = False
+        target_version = bp_fixed if bp_fixed else adv["fixed_version"]
+
+        branch_rules = adv.get("branch_rules") or []
+        if branch_rules:
+            matched_branch = False
+            for rule in branch_rules:
+                if cur_ver.startswith(rule["prefix"]):
+                    matched_branch = True
+                    if compare_versions(cur_ver, rule["affected_below"]) < 0:
+                        is_vulnerable = True
+                        target_version = bp_fixed if (bp_fixed and cur_ver.startswith(_strip_distro_release(bp_fixed)[:3])) else rule["fixed_version"]
+                    break
+            if not matched_branch and compare_versions(_strip_distro_release(cur_ver), adv["affected_below"]) < 0:
+                is_vulnerable = True
+        elif adv.get("affected_range"):
+            low_v, high_v = adv["affected_range"]
+            base_v = _strip_distro_release(cur_ver)
+            if compare_versions(base_v, low_v) >= 0 and compare_versions(base_v, high_v) < 0:
+                is_vulnerable = True
+        else:
+            if compare_versions(cur_ver, adv["affected_below"]) < 0:
+                is_vulnerable = True
+
+        # Avoid flagging if cur_ver already equals target_version
+        if is_vulnerable and cur_ver == target_version:
+            is_vulnerable = False
+
+        if is_vulnerable:
+            # Prefer OS backport version for Kylin/Ubuntu/CentOS when applicable
+            if os_family == "kylin-server" and bp_fixed:
+                target_version = bp_fixed
+            elif os_family == "kylin-desktop" and bp_fixed:
+                target_version = bp_fixed
+            elif os_family == "ubuntu" and bp_fixed:
+                target_version = bp_fixed
+
+            findings.append({
+                "host_id": host["id"],
+                "cve_id": cve_id,
+                "cvss": cvss,
+                "severity": severity,
+                "component": comp_name,
+                "current_version": cur_ver,
+                "target_version": target_version,
+                "finding_type": "vuln",
+                "patch_level": patch_level,
+                "patch_strategy": strategy_label,
+                "status": "open",
+                "reason": f"{adv['title']}。{adv.get('rationale', '')}",
+                "memory_pids": [],
+                "os_family": os_family,
+                "arch": arch,
+                "pkg_manager": pkg_manager,
+            })
+
+    return findings
+
+
+def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, Any]:
+    """Execute read-only vulnerability scan across selected (or all) hosts and persist findings."""
+    catalog = load_vuln_catalog()
+    ts_start = now_iso()
+
+    with get_conn() as conn:
+        if host_ids:
+            placeholders = ",".join("?" for _ in host_ids)
+            rows = conn.execute(f"SELECT * FROM hosts WHERE id IN ({placeholders}) ORDER BY id", host_ids).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM hosts ORDER BY id").fetchall()
+
+        scanned_hosts: List[Dict[str, Any]] = []
+        all_new_findings: List[Dict[str, Any]] = []
+
+        # Create scan_job first to get ID
+        cur = conn.execute(
+            """
+            INSERT INTO scan_jobs (
+                scope, host_ids_json, total_hosts, total_findings,
+                critical_count, high_count, medium_count, backport_safe_count, stale_mem_count,
+                status, started_at, finished_at, summary_json
+            ) VALUES (?, ?, ?, 0, 0, 0, 0, 0, 0, 'running', ?, ?, '{}')
+            """,
+            (
+                "all" if not host_ids else f"selected({len(rows)})",
+                json.dumps([r["id"] for r in rows]),
+                len(rows),
+                ts_start,
+                ts_start,
+            ),
+        )
+        scan_job_id = cur.lastrowid
+
+        for row in rows:
+            raw_secret = row["credential_secret"]
+            host = serialize_host(row)
+            host["_raw_secret"] = raw_secret
+
+            # Live read-only fingerprint refresh for local / ssh hosts
+            if host["protocol"] == "local":
+                fp = collect_local_host_fingerprint()
+                host.update(fp)
+                conn.execute(
+                    """
+                    UPDATE hosts SET os_family=?, os_name=?, os_version=?, arch=?, pkg_manager=?,
+                        kernel_version=?, glibc_version=?, installed_components_json=?, runtime_maps_json=?,
+                        last_scan_at=?, updated_at=?
+                    WHERE id=?
+                    """,
+                    (
+                        fp["os_family"], fp["os_name"], fp["os_version"], fp["arch"], fp["pkg_manager"],
+                        fp["kernel_version"], fp["glibc_version"],
+                        json.dumps(fp["installed_components"], ensure_ascii=False),
+                        json.dumps(fp["runtime_maps"], ensure_ascii=False),
+                        now_iso(), now_iso(), host["id"],
+                    ),
+                )
+            elif host["protocol"] == "ssh":
+                ok, _, fp = _collect_ssh_readonly(host)
+                if ok and fp:
+                    host.update(fp)
+                    conn.execute(
+                        """
+                        UPDATE hosts SET os_family=?, arch=?, pkg_manager=?, kernel_version=?, glibc_version=?,
+                            kysec_mode=?, installed_components_json=?, runtime_maps_json=?,
+                            status='online', last_scan_at=?, updated_at=?
+                        WHERE id=?
+                        """,
+                        (
+                            fp["os_family"], fp["arch"], fp["pkg_manager"], fp["kernel_version"],
+                            fp["glibc_version"], fp["kysec_mode"],
+                            json.dumps(fp["installed_components"], ensure_ascii=False),
+                            json.dumps(fp["runtime_maps"], ensure_ascii=False),
+                            now_iso(), now_iso(), host["id"],
+                        ),
+                    )
+                else:
+                    conn.execute("UPDATE hosts SET last_scan_at=?, updated_at=? WHERE id=?", (now_iso(), now_iso(), host["id"]))
+            else:
+                conn.execute("UPDATE hosts SET last_scan_at=?, updated_at=? WHERE id=?", (now_iso(), now_iso(), host["id"]))
+
+            host_findings = evaluate_host_findings(host, catalog)
+
+            # Clear old open/safe_backport findings for this host while preserving pending_reboot / patched records if still applicable
+            conn.execute(
+                "DELETE FROM findings WHERE host_id=? AND status IN ('open', 'safe_backport', 'rolled_back')",
+                (host["id"],),
+            )
+
+            existing_pending = {
+                (r["cve_id"], r["component"])
+                for r in conn.execute(
+                    "SELECT cve_id, component FROM findings WHERE host_id=? AND status='pending_reboot'",
+                    (host["id"],),
+                ).fetchall()
+            }
+
+            now_t = now_iso()
+            for f in host_findings:
+                if (f["cve_id"], f["component"]) in existing_pending:
+                    continue
+                cur_f = conn.execute(
+                    """
+                    INSERT INTO findings (
+                        scan_job_id, host_id, cve_id, cvss, severity, component,
+                        current_version, target_version, finding_type, patch_level,
+                        patch_strategy, status, reason, memory_pids_json,
+                        os_family, arch, pkg_manager, detected_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        scan_job_id, f["host_id"], f["cve_id"], f["cvss"], f["severity"], f["component"],
+                        f["current_version"], f["target_version"], f["finding_type"], f["patch_level"],
+                        f["patch_strategy"], f["status"], f["reason"],
+                        json.dumps(f["memory_pids"], ensure_ascii=False),
+                        f["os_family"], f["arch"], f["pkg_manager"], now_t, now_t,
+                    ),
+                )
+                f["id"] = cur_f.lastrowid
+                f["host_name"] = host["name"]
+                all_new_findings.append(f)
+
+            scanned_hosts.append({"id": host["id"], "name": host["name"], "arch": host["arch"], "os_family": host["os_family"]})
+
+        open_findings = [f for f in all_new_findings if f["status"] == "open"]
+        critical_cnt = sum(1 for f in open_findings if f["severity"] == "critical")
+        high_cnt = sum(1 for f in open_findings if f["severity"] == "high")
+        medium_cnt = sum(1 for f in open_findings if f["severity"] == "medium")
+        bp_cnt = sum(1 for f in all_new_findings if f["finding_type"] == "backport_fixed")
+        stale_cnt = sum(1 for f in all_new_findings if f["finding_type"] == "stale_memory_so")
+
+        ts_end = now_iso()
+        summary = {
+            "scanned_hosts": scanned_hosts,
+            "open_vulns": len(open_findings),
+            "critical": critical_cnt,
+            "high": high_cnt,
+            "medium": medium_cnt,
+            "backport_safe": bp_cnt,
+            "stale_memory_so": stale_cnt,
+        }
+        conn.execute(
+            """
+            UPDATE scan_jobs SET total_findings=?, critical_count=?, high_count=?, medium_count=?,
+                backport_safe_count=?, stale_mem_count=?, status='completed', finished_at=?, summary_json=?
+            WHERE id=?
+            """,
+            (len(open_findings), critical_cnt, high_cnt, medium_cnt, bp_cnt, stale_cnt, ts_end, json.dumps(summary, ensure_ascii=False), scan_job_id),
+        )
+        add_audit_log(
+            category="scan",
+            action="执行多架构漏洞只读扫描",
+            target=f"{len(scanned_hosts)} 台主机",
+            result="success",
+            detail=summary,
+            conn=conn,
+        )
+
+    return {
+        "scan_job_id": scan_job_id,
+        "started_at": ts_start,
+        "finished_at": ts_end,
+        **summary,
+        "findings": all_new_findings,
+    }
