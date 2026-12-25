@@ -5,14 +5,19 @@ window.OpsShield = window.OpsShield || {};
   const esc = ns.escapeHtml;
 
   /* =========================================================================
-   * VIEW 4: Online Smart Package Workshop
+   * VIEW 4: Online Smart Package Workshop (Public CVE Sync + 3 Clear Tabs)
    * ========================================================================= */
   ns.workshopResolved = [];
+  ns.workshopTab = "plan2"; // 'plan2' | 'plan1' | 'manual'
+  ns.latestSyncResult = null;
+  ns.latestCollision = null;
+  ns.latestAllInOneBuilt = null;
 
   ns.renderWorkshop = async function () {
     const el = document.getElementById("viewContainer");
+    const intel = (await ns.refreshIntelStatus()) || (await ns.api("/api/intel/status"));
 
-    if (!ns.workshopResolved.length) {
+    if (!ns.workshopResolved.length && ns.workshopTab !== "plan2") {
       try {
         const res = await ns.api("/api/workshop/resolve", {
           method: "POST",
@@ -22,25 +27,250 @@ window.OpsShield = window.OpsShield || {};
       } catch (_) {}
     }
 
-    el.innerHTML = `
-      <div class="view-header">
-        <div>
-          <h1 class="view-title">联网智能批量备包工坊</h1>
-          <p class="view-desc">遵循「同 LTS 分支优先 + 二次漏洞反查 0 高危 + OS 官方源优先 + 严格架构匹配」自动解析最佳稳定版并构建带 SHA256 签名的标准离线升级包 (.zip)。</p>
+    const osvStat = (intel.sources_stats && intel.sources_stats.osv) || {};
+    const kevStat = (intel.sources_stats && intel.sources_stats.cisa_kev) || {};
+
+    const syncBannerHtml = ns.latestSyncResult
+      ? (() => {
+          const sr = ns.latestSyncResult;
+          const samples = (sr.sample_new_cves || []).slice(0, 6);
+          return `
+          <div class="alert-strip ${sr.degraded ? "warning" : "success"}" style="margin-top:12px;margin-bottom:0;">
+            <div style="flex:1;">
+              <strong>公网情报同步完成：${esc(sr.previous_version)} → ${esc(sr.new_version)}</strong>
+              （新增 <strong>${sr.added_count}</strong> 条 · 更新 <strong>${sr.updated_count}</strong> 条 · 总计 <strong>${sr.total_rules}</strong> 条 · CISA KEV <strong>${sr.kev_count}</strong> 条）
+              ${
+                samples.length
+                  ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                      ${samples
+                        .map(
+                          (c) => `<span class="pill ${c.kev_exploited ? "pill-kev" : "pill-blue"} mono">${esc(c.cve_id)} · ${esc(c.component)}</span>`
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+            </div>
+          </div>`;
+        })()
+      : "";
+
+    const renderPlan2Tab = () => {
+      const sbom = ns.latestSbomSnapshot;
+      const col = ns.latestCollision;
+      const built = ns.latestAllInOneBuilt;
+      return `
+        <div class="grid-2" style="margin-bottom:16px;">
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">步骤 1：导入内网脱敏 SBOM 软件版本快照</h2>
+              ${sbom ? `<span class="pill pill-safe">已载入 ${sbom.summary ? sbom.summary.total_hosts : (sbom.hosts || []).length} 台主机</span>` : `<span class="pill pill-neutral">待导入</span>`}
+            </div>
+            <div class="panel-body">
+              <div class="text-xs text-secondary" style="margin-bottom:12px;">
+                上传从内网导出的 <span class="mono">opsshield_sbom_snapshot_*.json</span>（不含密码、私钥与完整内网 IP），或点击下方快捷按钮直接载入本机当前资产底账做同机演练。
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+                <label class="btn btn-sm" style="cursor:pointer;">
+                  上传 SBOM 快照 JSON
+                  <input type="file" id="sbomUploadInput" accept=".json" class="hidden" />
+                </label>
+                <button class="btn btn-sm btn-primary" id="btnLoadLocalSbom">一键载入本机当前资产快照</button>
+              </div>
+              <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;margin-bottom:12px;cursor:pointer;">
+                <input type="checkbox" id="chkSyncBeforeCollide" />
+                <span>碰撞前先联网同步最新公网 CVE（OSV.dev + CISA KEV）</span>
+              </label>
+              <button class="btn btn-emerald" id="btnRunSbomCollision">开始外网本地离线碰撞 & 匹配补丁</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><h2 class="panel-title">步骤 2：一键构建《二合一离线升级总包》(.zip)</h2></div>
+            <div class="panel-body">
+              <div class="text-xs text-secondary" style="margin-bottom:10px;">
+                把「最新完整离线漏洞库 + 碰撞报告 + 全部多架构适配补丁包与 L1–L4 脚本」打成单个 <span class="mono">all_in_one</span> zip，内网只需上传这一次！
+              </div>
+              <div class="form-field" style="margin-bottom:10px;">
+                <label class="form-label">二合一总包批次名称（可选）</label>
+                <input class="input" id="allInOneNameInput" placeholder="留空自动命名为 opsshield_allinone_bundle_YYYYMMDD" />
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;font-size:12.5px;">
+                <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+                  <input type="checkbox" id="chkAllInOneVerifyOnline" checked />
+                  <span>联网校验官方安全源可达性（不可达自动降级为标准离线包）</span>
+                </label>
+                <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+                  <input type="checkbox" id="chkAllInOneDeliver" checked />
+                  <span>同时直接投递到本机离线制品库（同机联调快捷选项）</span>
+                </label>
+              </div>
+              <button class="btn btn-primary" id="btnBuildAllInOne">一键构建《二合一离线升级总包》(.zip)</button>
+            </div>
+          </div>
         </div>
-        <div class="view-actions">
-          <button class="btn" id="btnLoadCurrentScan">一键载入当前内网扫描待修清单</button>
-          <label class="btn" style="cursor:pointer;">
-            导入需求清单 JSON
-            <input type="file" id="manifestUploadInput" accept=".json" class="hidden" />
-          </label>
+
+        ${
+          built
+            ? `<div class="alert-strip success" style="justify-content:space-between;align-items:center;flex-wrap:wrap;">
+                <div>
+                  <strong>方案二《二合一离线总包》构建完成：${esc(built.filename)}</strong><br/>
+                  内含漏洞库 <span class="mono fw-600">${esc(built.catalog_version)}</span>（${built.catalog_total_rules} 条规则 · KEV ${built.catalog_kev_count}）+ <strong>${built.total_items}</strong> 个多架构适配补丁包 · SHA256: <span class="mono">${esc(built.sha256.slice(0, 24))}...</span>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <a class="btn btn-sm" href="${esc(built.download_url)}">下载二合一 .zip 总包</a>
+                  <button class="btn btn-sm btn-primary" onclick="OpsShield.setWorkMode('intranet');OpsShield.navigate('patcher')">前往内网端上传/热修复</button>
+                </div>
+              </div>`
+            : ""
+        }
+
+        ${
+          col
+            ? `<div class="panel" style="margin-bottom:16px;">
+                <div class="panel-header">
+                  <h2 class="panel-title">外网 SBOM 碰撞结果（基于库 ${esc(col.catalog_version)}）</h2>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <span class="pill pill-critical">待修漏洞 ${col.summary.total_open_vulns}</span>
+                    ${col.summary.kev_hit_count > 0 ? `<span class="pill pill-kev">在野利用 KEV ${col.summary.kev_hit_count}</span>` : ""}
+                    <span class="pill pill-safe">Backport 免升 ${col.summary.backport_safe_count}</span>
+                    <span class="pill pill-warning">内存旧库 ${col.summary.stale_memory_count}</span>
+                    <span class="pill pill-blue">去重待备补丁 ${col.summary.deduplicated_packages_count} 组</span>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>内网主机 / 架构</th><th>系统</th><th>组件数</th><th>命中待修漏洞</th><th>KEV / 免升 / 内存旧库</th></tr></thead>
+                    <tbody>
+                      ${(col.host_reports || [])
+                        .map(
+                          (hr) => `<tr>
+                            <td><div class="fw-600">${esc(hr.hostname)}</div><div class="mono text-xs text-muted">${esc(hr.host_uid)} · ${esc(hr.masked_ip)}</div></td>
+                            <td><div>${esc(hr.os_name)}</div>${ns.archTag(hr.arch)}</td>
+                            <td class="mono">${hr.components_count}</td>
+                            <td>
+                              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                                ${(hr.open_findings || [])
+                                  .slice(0, 5)
+                                  .map((of) => `<span class="pill ${of.kev_exploited ? "pill-kev" : "pill-neutral"} mono">${esc(of.cve_id)} (${esc(of.component)})</span>`)
+                                  .join("") || `<span class="pill pill-safe">0 漏洞</span>`}
+                              </div>
+                            </td>
+                            <td>
+                              ${hr.kev_count > 0 ? `<span class="pill pill-kev">KEV ${hr.kev_count}</span> ` : ""}
+                              ${hr.backport_safe_count > 0 ? `<span class="pill pill-safe">免升 ${hr.backport_safe_count}</span> ` : ""}
+                              ${hr.stale_memory_count > 0 ? `<span class="pill pill-warning">内存旧库 ${hr.stale_memory_count}</span>` : ""}
+                            </td>
+                          </tr>`
+                        )
+                        .join("")}
+                    </tbody>
+                  </table>
+                </div>
+              </div>`
+            : `<div class="panel"><div class="empty-state">请先在上方「上传 SBOM 快照 JSON」或点击「一键载入本机当前资产快照」，再执行外网离线碰撞与二合一总包构建。</div></div>`
+        }
+      `;
+    };
+
+    const renderResolvedListHtml = () => `
+      <div class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">智能选包决策透明化清单 (${ns.workshopResolved.length} 组去重包)</h2>
+          <span class="text-xs text-muted">同 LTS 稳定版 + 二次 CVE 反查 0 高危 + 严格架构匹配</span>
+        </div>
+        <div class="panel-body">
+          ${
+            ns.workshopResolved.length
+              ? ns.workshopResolved
+                  .map(
+                    (p, idx) => `
+                <div class="decision-card">
+                  <div class="decision-card-head">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <strong style="font-size:14.5px;">${esc(p.component)}</strong>
+                      <span class="mono pill pill-blue">推荐稳定版: ${esc(p.target_version)}</span>
+                      ${ns.archTag(p.arch)}
+                      <span class="pill pill-neutral">${esc(p.os_family)} / ${esc(p.pkg_manager.toUpperCase())}</span>
+                      ${ns.levelBadge(p.patch_level)}
+                      ${ns.kevBadge(p.kev_exploited)}
+                      <span class="pill pill-safe">二次反查 0 高危 CVE</span>
+                    </div>
+                    <button class="btn btn-xs" onclick="OpsShield.removeWorkshopItem(${idx})">移除</button>
+                  </div>
+                  <div class="text-xs text-secondary">
+                    主包文件：<span class="mono fw-600">${esc(p.package_filename)}</span> · 官方渠道：${esc(p.repo_name)}
+                  </div>
+                  ${
+                    p.dependencies && p.dependencies.length
+                      ? `<div class="text-xs text-muted" style="margin-top:4px;">自动补齐关联依赖 (${p.dependencies.length})：<span class="mono">${esc(p.dependencies.join(" , "))}</span></div>`
+                      : ""
+                  }
+                  <ul class="decision-reasons">
+                    ${(p.decision_reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}
+                  </ul>
+                </div>`
+                  )
+                  .join("")
+              : `<div class="empty-state">备包清单为空，请先导入需求清单或手动添加目标组件。</div>`
+          }
         </div>
       </div>
+    `;
 
-      <!-- Dual Entry: Manual Picker + Batch Build Controls -->
+    const renderBuildStdPanel = () => `
+      <div class="panel">
+        <div class="panel-header"><h2 class="panel-title">构建标准补丁离线升级包 (.zip)</h2></div>
+        <div class="panel-body">
+          <div class="form-field" style="margin-bottom:10px;">
+            <label class="form-label">离线包批次名称</label>
+            <input class="input" id="bundleNameInput" placeholder="例如：202612_全架构季度安全热修包" />
+          </div>
+          <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:14px;font-size:12.5px;">
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+              <input type="checkbox" id="chkVerifyOnline" checked />
+              <span>联网实时探测官方安全源可达性（不可达自动降级生成标准结构离线包）</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+              <input type="checkbox" id="chkDeliverOffline" checked />
+              <span>构建完成后直接投递到本机离线制品库</span>
+            </label>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary" id="btnBuildBundle">联网校验官方源 & 构建 .zip 离线包 (${ns.workshopResolved.length})</button>
+            <button class="btn" id="btnClearWorkshop">清空清单</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const renderPlan1Tab = () => `
       <div class="grid-2" style="margin-bottom:18px;">
         <div class="panel">
-          <div class="panel-header"><h2 class="panel-title">手动选型检索最佳无漏洞稳定版</h2></div>
+          <div class="panel-header"><h2 class="panel-title">导入内网脱敏需求清单 JSON</h2></div>
+          <div class="panel-body">
+            <div class="text-xs text-secondary" style="margin-bottom:12px;">
+              配合方案一使用：内网导入离线漏洞库完成免连机重算后，导出 <span class="mono">need_packages_*.json</span> 在此导入批量备包。
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary" id="btnLoadCurrentScan">一键载入当前内网扫描待修清单</button>
+              <label class="btn" style="cursor:pointer;">
+                导入需求清单 JSON
+                <input type="file" id="manifestUploadInput" accept=".json" class="hidden" />
+              </label>
+            </div>
+          </div>
+        </div>
+        ${renderBuildStdPanel()}
+      </div>
+      <div id="workshopBuildResult"></div>
+      ${renderResolvedListHtml()}
+    `;
+
+    const renderManualTab = () => `
+      <div class="grid-2" style="margin-bottom:18px;">
+        <div class="panel">
+          <div class="panel-header"><h2 class="panel-title">手动按系统 + 架构 + 组件检索最佳无漏洞稳定版</h2></div>
           <div class="panel-body">
             <div class="form-grid">
               <div class="form-field">
@@ -82,169 +312,302 @@ window.OpsShield = window.OpsShield || {};
             </div>
           </div>
         </div>
+        ${renderBuildStdPanel()}
+      </div>
+      <div id="workshopBuildResult"></div>
+      ${renderResolvedListHtml()}
+    `;
 
-        <div class="panel">
-          <div class="panel-header"><h2 class="panel-title">构建标准离线升级包 (.zip)</h2></div>
-          <div class="panel-body">
-            <div class="form-field" style="margin-bottom:10px;">
-              <label class="form-label">离线包批次名称</label>
-              <input class="input" id="bundleNameInput" placeholder="例如：202612_全架构季度安全热修包" />
-            </div>
-            <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:14px;font-size:12.5px;">
-              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
-                <input type="checkbox" id="chkVerifyOnline" checked />
-                <span>联网实时探测官方安全源可达性（若镜像不可达自动优雅降级生成标准结构离线包）</span>
-              </label>
-              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
-                <input type="checkbox" id="chkDeliverOffline" checked />
-                <span>构建完成后直接投递到本机离线制品库（同机演练推荐开启）</span>
-              </label>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="btn btn-primary" id="btnBuildBundle">联网校验官方源 & 构建 .zip 离线包 (${ns.workshopResolved.length})</button>
-              <button class="btn" id="btnClearWorkshop">清空清单</button>
-            </div>
-          </div>
+    el.innerHTML = `
+      <div class="view-header">
+        <div>
+          <h1 class="view-title">联网权威漏洞同步与智能批量备包工坊</h1>
+          <p class="view-desc">实时对接 OSV.dev + CISA KEV 同步最新 CVE 情报；支持方案一导出离线漏洞库，以及方案二导入内网 SBOM 一趟流构建【漏洞库 + 补丁包】二合一总包。</p>
         </div>
       </div>
 
-      <!-- Last Built Bundle Result Banner -->
-      <div id="workshopBuildResult"></div>
+      <!-- Public CVE Intelligence Sync Console -->
+      <section class="intel-console">
+        <div class="intel-console-top">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h2 class="panel-title" style="font-size:15.5px;">公网权威漏洞情报同步台</h2>
+              <span class="pill pill-blue">OSV.dev API</span>
+              <span class="pill pill-kev">CISA KEV 在野利用源</span>
+            </div>
+            <div class="text-xs text-muted" style="margin-top:3px;">
+              实时拉取 Nginx / Redis / OpenSSH / OpenSSL / PostgreSQL / MySQL / Tomcat / Docker / Python / glibc / Linux Kernel 最新 CVE 与在野利用情报，与出厂种子库增量去重合并。
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary" id="btnLiveIntelSync">立即联网拉取最新 CVE</button>
+            <a class="btn" href="/api/intel/vulndb/export">下载离线漏洞库包（方案一）</a>
+          </div>
+        </div>
 
-      <!-- Transparent Decision Cards -->
-      <div class="panel">
-        <div class="panel-header">
-          <h2 class="panel-title">智能选包决策透明化清单 (${ns.workshopResolved.length} 组去重包)</h2>
-          <span class="text-xs text-muted">每组均附带同主版兼容评估、二次 CVE 反查结果与关联依赖链</span>
+        <div class="intel-metrics">
+          <div class="intel-metric-box">
+            <div class="intel-metric-label">当前运行时漏洞库版本</div>
+            <div class="intel-metric-val mono" style="font-size:13.5px;">${esc(intel.catalog_version)}</div>
+          </div>
+          <div class="intel-metric-box">
+            <div class="intel-metric-label">有效规则总数</div>
+            <div class="intel-metric-val">${intel.total_rules} 条 <span class="text-xs text-muted">OSV ${osvStat.fetched_details || 0}</span></div>
+          </div>
+          <div class="intel-metric-box">
+            <div class="intel-metric-label">CISA KEV 在野利用标记</div>
+            <div class="intel-metric-val" style="color:var(--crimson);">${intel.kev_count} 条 <span class="text-xs text-muted">源库 ${kevStat.feed_total || 0}</span></div>
+          </div>
+          <div class="intel-metric-box">
+            <div class="intel-metric-label">最近同步时间 / SHA256</div>
+            <div class="intel-metric-val mono" style="font-size:12px;">${esc((intel.updated_at || "").slice(0, 16))}</div>
+          </div>
         </div>
-        <div class="panel-body">
-          ${
-            ns.workshopResolved.length
-              ? ns.workshopResolved
-                  .map(
-                    (p, idx) => `
-                <div class="decision-card">
-                  <div class="decision-card-head">
-                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                      <strong style="font-size:14.5px;">${esc(p.component)}</strong>
-                      <span class="mono pill pill-blue">推荐稳定版: ${esc(p.target_version)}</span>
-                      ${ns.archTag(p.arch)}
-                      <span class="pill pill-neutral">${esc(p.os_family)} / ${esc(p.pkg_manager.toUpperCase())}</span>
-                      ${ns.levelBadge(p.patch_level)}
-                      <span class="pill pill-safe">二次反查 0 高危 CVE</span>
-                    </div>
-                    <button class="btn btn-xs" onclick="OpsShield.removeWorkshopItem(${idx})">移除</button>
-                  </div>
-                  <div class="text-xs text-secondary">
-                    主包文件：<span class="mono fw-600">${esc(p.package_filename)}</span> · 官方渠道：${esc(p.repo_name)}
-                  </div>
-                  ${
-                    p.dependencies && p.dependencies.length
-                      ? `<div class="text-xs text-muted" style="margin-top:4px;">自动补齐关联依赖 (${p.dependencies.length})：<span class="mono">${esc(p.dependencies.join(" , "))}</span></div>`
-                      : ""
-                  }
-                  <ul class="decision-reasons">
-                    ${(p.decision_reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}
-                  </ul>
-                </div>`
-                  )
-                  .join("")
-              : `<div class="empty-state">备包清单为空。可点击右上角「一键载入当前内网扫描待修清单」或左侧手动选型添加。</div>`
-          }
-        </div>
+        ${syncBannerHtml}
+      </section>
+
+      <!-- Three Clear Tabs (Tab 1 Highlighted Default) -->
+      <div class="workshop-tabs" role="tablist">
+        <button class="workshop-tab ${ns.workshopTab === "plan2" ? "active" : ""}" data-wtab="plan2">
+          <span class="pill pill-safe">主推</span>
+          <span>方案二 · 导入内网 SBOM 快照一趟流（查新洞 + 漏洞库与补丁二合一打包）</span>
+        </button>
+        <button class="workshop-tab ${ns.workshopTab === "plan1" ? "active" : ""}" data-wtab="plan1">
+          <span>方案一配套 · 导入缺失补丁需求清单备包</span>
+        </button>
+        <button class="workshop-tab ${ns.workshopTab === "manual" ? "active" : ""}" data-wtab="manual">
+          <span>手动按系统 + 架构 + 组件检索备包</span>
+        </button>
+      </div>
+
+      <div id="workshopTabBody">
+        ${ns.workshopTab === "plan2" ? renderPlan2Tab() : ns.workshopTab === "plan1" ? renderPlan1Tab() : renderManualTab()}
       </div>
     `;
 
-    document.getElementById("btnLoadCurrentScan").onclick = async () => {
-      const res = await ns.api("/api/workshop/resolve", { method: "POST", body: { from_current_scan: true } });
-      ns.workshopResolved = res.resolved_packages || [];
-      ns.toast(`已从当前扫描结果载入并去重 ${ns.workshopResolved.length} 组最佳升级包`, "success");
-      ns.renderWorkshop();
-    };
-
-    document.getElementById("manifestUploadInput").onchange = async (ev) => {
-      const file = ev.target.files[0];
-      if (!file) return;
-      const fd = new FormData();
-      fd.append("file", file);
-      try {
-        const parsed = await ns.api("/api/manifest/parse", { method: "POST", body: fd });
-        const res = await ns.api("/api/workshop/resolve", { method: "POST", body: { manifest: parsed } });
-        ns.workshopResolved = res.resolved_packages || [];
-        ns.toast(`已导入 ${file.name} 并解析 ${ns.workshopResolved.length} 组升级包`, "success");
+    // Tab switcher
+    el.querySelectorAll("[data-wtab]").forEach((btn) => {
+      btn.onclick = () => {
+        ns.workshopTab = btn.dataset.wtab;
         ns.renderWorkshop();
-      } catch (e) {
-        ns.toast(e.message, "error");
-      }
-    };
-
-    document.getElementById("btnManualResolve").onclick = async () => {
-      const item = {
-        os_family: document.getElementById("manOs").value,
-        arch: document.getElementById("manArch").value,
-        component: document.getElementById("manComp").value,
       };
-      const res = await ns.api("/api/workshop/resolve", { method: "POST", body: { items: [item] } });
-      const added = res.resolved_packages[0];
-      if (added) {
-        const dup = ns.workshopResolved.find(
-          (x) => x.os_family === added.os_family && x.arch === added.arch && x.component === added.component
-        );
-        if (!dup) ns.workshopResolved.unshift(added);
-        ns.toast(`已选型 ${added.component} → ${added.target_version} (${added.arch})`, "success");
-        ns.renderWorkshop();
-      }
-    };
+    });
 
-    document.getElementById("btnClearWorkshop").onclick = () => {
-      ns.workshopResolved = [];
-      ns.renderWorkshop();
-    };
-
-    document.getElementById("btnBuildBundle").onclick = async () => {
-      if (!ns.workshopResolved.length) return ns.toast("请先载入或添加待备包组件", "warning");
-      const btn = document.getElementById("btnBuildBundle");
+    // Live Public CVE Sync button
+    document.getElementById("btnLiveIntelSync").onclick = async () => {
+      const btn = document.getElementById("btnLiveIntelSync");
       btn.disabled = true;
-      btn.textContent = "正在探测官方源并打包 SHA256 离线制品...";
+      btn.textContent = "正在实时拉取 OSV.dev + CISA KEV...";
       try {
-        const res = await ns.api("/api/workshop/build-bundle", {
-          method: "POST",
-          body: {
-            bundle_name: document.getElementById("bundleNameInput").value,
-            items: ns.workshopResolved.map((p) => ({
-              os_family: p.os_family,
-              os_version: p.os_version || "",
-              arch: p.arch,
-              pkg_manager: p.pkg_manager,
-              component: p.component,
-              current_version: p.current_version || "",
-              cve_ids: p.cve_ids || [],
-            })),
-            verify_online: document.getElementById("chkVerifyOnline").checked,
-            deliver_to_offline_repo: document.getElementById("chkDeliverOffline").checked,
-          },
-        });
-        ns.toast(`离线升级包 ${res.filename} 构建成功，SHA256 验签已生成！`, "success");
-        const box = document.getElementById("workshopBuildResult");
-        box.innerHTML = `
-          <div class="alert-strip success" style="justify-content:space-between;align-items:center;flex-wrap:wrap;">
-            <div>
-              <strong>标准离线升级包构建完成：${esc(res.filename)}</strong><br/>
-              SHA256: <span class="mono">${esc(res.sha256.slice(0, 32))}...</span> · 含 ${res.total_items} 个主包 · 匹配当前内网 ${res.matched_findings_count} 项漏洞
-            </div>
-            <div style="display:flex;gap:8px;">
-              ${res.id ? `<a class="btn btn-sm" href="/api/bundles/${res.id}/download">下载 .zip 离线包</a>` : ""}
-              <button class="btn btn-sm btn-primary" onclick="OpsShield.setWorkMode('intranet');OpsShield.navigate('patcher')">前往离线热修复流水线</button>
-            </div>
-          </div>`;
-        ns.refreshBadgesOnly();
+        const res = await ns.api("/api/intel/sync", { method: "POST", body: { max_per_component: 4 } });
+        ns.latestSyncResult = res;
+        ns.toast(
+          `公网最新漏洞同步完成：${res.new_version}（新增 ${res.added_count} / 更新 ${res.updated_count} / KEV ${res.kev_count}）`,
+          res.degraded ? "warning" : "success"
+        );
+        await ns.refreshIntelStatus();
+        ns.renderWorkshop();
       } catch (e) {
         ns.toast(e.message, "error");
-      } finally {
         btn.disabled = false;
-        btn.textContent = `联网校验官方源 & 构建 .zip 离线包 (${ns.workshopResolved.length})`;
+        btn.textContent = "立即联网拉取最新 CVE";
       }
     };
+
+    // Tab 1 (Plan 2) bindings
+    if (ns.workshopTab === "plan2") {
+      const sbomInp = document.getElementById("sbomUploadInput");
+      if (sbomInp) {
+        sbomInp.onchange = async (ev) => {
+          const file = ev.target.files[0];
+          if (!file) return;
+          const fd = new FormData();
+          fd.append("file", file);
+          try {
+            const parsed = await ns.api("/api/sbom/parse", { method: "POST", body: fd });
+            ns.latestSbomSnapshot = parsed;
+            ns.toast(`已导入内网 SBOM 快照 ${file.name}（${parsed.summary.total_hosts} 台主机，0 敏感凭据）`, "success");
+            ns.renderWorkshop();
+          } catch (e) {
+            ns.toast(e.message, "error");
+          }
+        };
+      }
+
+      document.getElementById("btnLoadLocalSbom").onclick = async () => {
+        try {
+          const snap = await ns.api("/api/sbom/export", { method: "POST", body: {} });
+          ns.latestSbomSnapshot = snap;
+          const res = await ns.api("/api/workshop/collide-sbom", {
+            method: "POST",
+            body: { sbom: snap, sync_public_first: false },
+          });
+          ns.latestCollision = res.collision;
+          ns.toast(`已载入当前 ${snap.summary.total_hosts} 台主机快照并完成离线碰撞（检出 ${res.collision.summary.total_open_vulns} 项待修）`, "success");
+          ns.renderWorkshop();
+        } catch (e) {
+          ns.toast(e.message, "error");
+        }
+      };
+
+      document.getElementById("btnRunSbomCollision").onclick = async () => {
+        const btn = document.getElementById("btnRunSbomCollision");
+        btn.disabled = true;
+        btn.textContent = "正在执行碰撞分析...";
+        try {
+          const syncFirst = document.getElementById("chkSyncBeforeCollide").checked;
+          const body = ns.latestSbomSnapshot
+            ? { sbom: ns.latestSbomSnapshot, sync_public_first: syncFirst }
+            : { use_current_hosts: true, sync_public_first: syncFirst };
+          const res = await ns.api("/api/workshop/collide-sbom", { method: "POST", body });
+          if (res.sync_result) ns.latestSyncResult = res.sync_result;
+          ns.latestCollision = res.collision;
+          ns.toast(`外网碰撞完成：命中 ${res.collision.summary.total_open_vulns} 项漏洞，匹配 ${res.collision.summary.deduplicated_packages_count} 组补丁！`, "success");
+          await ns.refreshIntelStatus();
+          ns.renderWorkshop();
+        } catch (e) {
+          ns.toast(e.message, "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "开始外网本地离线碰撞 & 匹配补丁";
+        }
+      };
+
+      document.getElementById("btnBuildAllInOne").onclick = async () => {
+        const btn = document.getElementById("btnBuildAllInOne");
+        btn.disabled = true;
+        btn.textContent = "正在封装【最新漏洞库 + 适配补丁】二合一总包...";
+        try {
+          const body = {
+            bundle_name: document.getElementById("allInOneNameInput").value,
+            sbom: ns.latestSbomSnapshot || null,
+            use_current_hosts: !ns.latestSbomSnapshot,
+            sync_public_first: document.getElementById("chkSyncBeforeCollide").checked,
+            verify_online: document.getElementById("chkAllInOneVerifyOnline").checked,
+            deliver_to_offline_repo: document.getElementById("chkAllInOneDeliver").checked,
+          };
+          const res = await ns.api("/api/workshop/build-allinone", { method: "POST", body });
+          ns.latestAllInOneBuilt = res;
+          if (res.sync_result) ns.latestSyncResult = res.sync_result;
+          ns.toast(`方案二《二合一离线总包》${res.filename} 构建成功！`, "success");
+          await ns.refreshBadgesOnly();
+          ns.renderWorkshop();
+        } catch (e) {
+          ns.toast(e.message, "error");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "一键构建《二合一离线升级总包》(.zip)";
+        }
+      };
+    }
+
+    // Tab 2 & Tab 3 shared standard bundle bindings
+    const loadScanBtn = document.getElementById("btnLoadCurrentScan");
+    if (loadScanBtn) {
+      loadScanBtn.onclick = async () => {
+        const res = await ns.api("/api/workshop/resolve", { method: "POST", body: { from_current_scan: true } });
+        ns.workshopResolved = res.resolved_packages || [];
+        ns.toast(`已从当前扫描结果载入并去重 ${ns.workshopResolved.length} 组最佳升级包`, "success");
+        ns.renderWorkshop();
+      };
+    }
+
+    const mfInp = document.getElementById("manifestUploadInput");
+    if (mfInp) {
+      mfInp.onchange = async (ev) => {
+        const file = ev.target.files[0];
+        if (!file) return;
+        const fd = new FormData();
+        fd.append("file", file);
+        try {
+          const parsed = await ns.api("/api/manifest/parse", { method: "POST", body: fd });
+          const res = await ns.api("/api/workshop/resolve", { method: "POST", body: { manifest: parsed } });
+          ns.workshopResolved = res.resolved_packages || [];
+          ns.toast(`已导入 ${file.name} 并解析 ${ns.workshopResolved.length} 组升级包`, "success");
+          ns.renderWorkshop();
+        } catch (e) {
+          ns.toast(e.message, "error");
+        }
+      };
+    }
+
+    const manResolveBtn = document.getElementById("btnManualResolve");
+    if (manResolveBtn) {
+      manResolveBtn.onclick = async () => {
+        const item = {
+          os_family: document.getElementById("manOs").value,
+          arch: document.getElementById("manArch").value,
+          component: document.getElementById("manComp").value,
+        };
+        const res = await ns.api("/api/workshop/resolve", { method: "POST", body: { items: [item] } });
+        const added = res.resolved_packages[0];
+        if (added) {
+          const dup = ns.workshopResolved.find(
+            (x) => x.os_family === added.os_family && x.arch === added.arch && x.component === added.component
+          );
+          if (!dup) ns.workshopResolved.unshift(added);
+          ns.toast(`已选型 ${added.component} → ${added.target_version} (${added.arch})`, "success");
+          ns.renderWorkshop();
+        }
+      };
+    }
+
+    const clrBtn = document.getElementById("btnClearWorkshop");
+    if (clrBtn) {
+      clrBtn.onclick = () => {
+        ns.workshopResolved = [];
+        ns.renderWorkshop();
+      };
+    }
+
+    const buildStdBtn = document.getElementById("btnBuildBundle");
+    if (buildStdBtn) {
+      buildStdBtn.onclick = async () => {
+        if (!ns.workshopResolved.length) return ns.toast("请先载入或添加待备包组件", "warning");
+        buildStdBtn.disabled = true;
+        buildStdBtn.textContent = "正在探测官方源并打包 SHA256 离线制品...";
+        try {
+          const res = await ns.api("/api/workshop/build-bundle", {
+            method: "POST",
+            body: {
+              bundle_name: document.getElementById("bundleNameInput").value,
+              items: ns.workshopResolved.map((p) => ({
+                os_family: p.os_family,
+                os_version: p.os_version || "",
+                arch: p.arch,
+                pkg_manager: p.pkg_manager,
+                component: p.component,
+                current_version: p.current_version || "",
+                cve_ids: p.cve_ids || [],
+              })),
+              verify_online: document.getElementById("chkVerifyOnline").checked,
+              deliver_to_offline_repo: document.getElementById("chkDeliverOffline").checked,
+            },
+          });
+          ns.toast(`离线升级包 ${res.filename} 构建成功，SHA256 验签已生成！`, "success");
+          const box = document.getElementById("workshopBuildResult");
+          if (box) {
+            box.innerHTML = `
+              <div class="alert-strip success" style="justify-content:space-between;align-items:center;flex-wrap:wrap;">
+                <div>
+                  <strong>标准离线升级包构建完成：${esc(res.filename)}</strong><br/>
+                  SHA256: <span class="mono">${esc(res.sha256.slice(0, 32))}...</span> · 含 ${res.total_items} 个主包 · 匹配当前内网 ${res.matched_findings_count} 项漏洞
+                </div>
+                <div style="display:flex;gap:8px;">
+                  ${res.id ? `<a class="btn btn-sm" href="/api/bundles/${res.id}/download">下载 .zip 离线包</a>` : ""}
+                  <button class="btn btn-sm btn-primary" onclick="OpsShield.setWorkMode('intranet');OpsShield.navigate('patcher')">前往离线热修复流水线</button>
+                </div>
+              </div>`;
+          }
+          ns.refreshBadgesOnly();
+        } catch (e) {
+          ns.toast(e.message, "error");
+        } finally {
+          buildStdBtn.disabled = false;
+          buildStdBtn.textContent = `联网校验官方源 & 构建 .zip 离线包 (${ns.workshopResolved.length})`;
+        }
+      };
+    }
   };
 
   ns.removeWorkshopItem = function (idx) {
@@ -278,11 +641,38 @@ window.OpsShield = window.OpsShield || {};
     const preIds = ns.preselectedFindingIds;
     ns.preselectedFindingIds = null;
 
+    const aio = ns.latestAllInOneResult && ns.latestAllInOneResult.three_step_summary ? ns.latestAllInOneResult.three_step_summary : null;
+    const allInOneBannerHtml = aio
+      ? `<div class="three-step-banner">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <strong style="font-size:14.5px;color:var(--emerald);">二合一总包单次导入 · 三步闭环已全部就绪！</strong>
+            <button class="btn btn-xs" id="btnDismissAioBanner">收起横幅</button>
+          </div>
+          <div class="three-step-grid">
+            <div class="three-step-cell">
+              <div class="text-xs fw-600" style="color:var(--emerald);">① 离线漏洞库已自动同步</div>
+              <div class="text-sm fw-600 mono" style="margin-top:4px;">${esc(aio.step1_catalog_version)}</div>
+              <div class="text-xs text-muted">共 ${aio.step1_total_rules} 条规则（+${aio.step1_added_rules} 新增 · KEV ${aio.step1_kev_count}）</div>
+            </div>
+            <div class="three-step-cell">
+              <div class="text-xs fw-600" style="color:var(--emerald);">② 存量服务器免连机重算完成</div>
+              <div class="text-sm fw-600" style="margin-top:4px;">检出 ${aio.step2_open_vulns} 个待修漏洞（新发现 <span style="color:var(--crimson);">${aio.step2_newly_discovered_count}</span> 个）</div>
+              <div class="text-xs text-muted">覆盖 ${aio.step2_evaluated_hosts} 台主机 · 耗时 ${aio.step2_elapsed_ms}ms</div>
+            </div>
+            <div class="three-step-cell">
+              <div class="text-xs fw-600" style="color:var(--emerald);">③ 多架构补丁包已 SHA256 验签配对</div>
+              <div class="text-sm fw-600" style="margin-top:4px;">${aio.step3_verified_packages} 个补丁包就绪 · 匹配 ${aio.step3_matched_findings_count} 项</div>
+              <div class="text-xs text-muted">可立即点击右上角 Dry-Run 预演或单机灰度热修复</div>
+            </div>
+          </div>
+        </div>`
+      : "";
+
     el.innerHTML = `
       <div class="view-header">
         <div>
           <h1 class="view-title">离线升级编排与平滑热修复流水线</h1>
-          <p class="view-desc">离线包上传即做 SHA256 完整性验签与资产匹配；按 L1–L4 自动编排热切策略，支持 Dry-Run 干跑、灰度执行与探针异常自动回滚。</p>
+          <p class="view-desc">支持单次上传方案二《二合一总包 .zip》（自动完成升库 + 免连机重算 + 补丁验签配对）或标准离线包；按 L1–L4 自动编排热切与一键回滚。</p>
         </div>
         <div class="view-actions">
           <button class="btn" id="btnDryRun">干跑预演 (Dry-Run)</button>
@@ -291,6 +681,8 @@ window.OpsShield = window.OpsShield || {};
           <button class="btn btn-primary" id="btnRunBatch">全量批次热修复</button>
         </div>
       </div>
+
+      ${allInOneBannerHtml}
 
       <!-- L1-L4 Tiered Strategy Lanes -->
       <section class="lane-grid">
@@ -326,8 +718,8 @@ window.OpsShield = window.OpsShield || {};
         </div>
         <div class="panel-body">
           <div id="uploadArtifactBox" class="dropzone hidden" style="margin-bottom:14px;">
-            <div class="fw-600" style="margin-bottom:6px;">拖拽或选择标准离线升级包 (.zip) 或单个官方包 (.rpm / .deb / .msu / .tar.gz)</div>
-            <div class="text-xs text-muted" style="margin-bottom:10px;">上传 .zip 将自动校验 manifest.json 与全部文件 SHA256；上传单包将按所选系统/架构自动封装验签入库</div>
+            <div class="fw-600" style="margin-bottom:6px;">上传方案二《二合一离线总包》(.zip) / 标准离线补丁包 (.zip) / 单个官方包 (.rpm / .deb / .msu)</div>
+            <div class="text-xs text-muted" style="margin-bottom:10px;">若检测到 <span class="mono">bundle_type=all_in_one</span>，将自动在一个原子流程内完成：① 验签升库 → ② 免连机秒级重算 → ③ 补丁包验签入库配对！</div>
             <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
               <select class="select" id="upOs" style="width:180px;">
                 <option value="kylin-server">银河麒麟服务器 V10</option>
@@ -354,7 +746,13 @@ window.OpsShield = window.OpsShield || {};
                     ${bundles
                       .map(
                         (b) => `<tr>
-                          <td><div class="fw-600">${esc(b.name)}</div><div class="mono text-xs text-muted">${esc(b.filename)}</div></td>
+                          <td>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                              <span class="fw-600">${esc(b.name)}</span>
+                              ${ns.bundleTypeBadge(b.bundle_type)}
+                            </div>
+                            <div class="mono text-xs text-muted">${esc(b.filename)}</div>
+                          </td>
                           <td><span class="pill pill-safe">SHA256 通过</span> <span class="mono text-xs">${esc(b.sha256.slice(0, 12))}</span></td>
                           <td>${(b.manifest.architectures || []).map((a) => ns.archTag(a)).join(" ")} <span class="text-xs text-muted">共 ${b.total_items} 包</span></td>
                           <td><span class="pill ${b.live_matched_findings_count > 0 ? "pill-blue" : "pill-neutral"}">可修 ${b.live_matched_findings_count} 项 / ${b.live_matched_hosts_count} 台主机</span></td>
@@ -395,7 +793,10 @@ window.OpsShield = window.OpsShield || {};
                         return `<tr>
                           <td><input type="checkbox" class="patch-finding-cb" value="${f.id}" ${checked} /></td>
                           <td><div class="fw-600">${esc(f.host_name)}</div><div>${ns.archTag(f.arch)} <span class="text-xs text-muted">${esc(f.os_family)}</span></div></td>
-                          <td><div class="fw-600">${esc(f.component)}</div><div class="mono text-xs">${esc(f.cve_id)} ${ns.severityBadge(f.severity)}</div></td>
+                          <td>
+                            <div class="fw-600">${esc(f.component)}</div>
+                            <div class="mono text-xs">${esc(f.cve_id)} ${ns.severityBadge(f.severity)} ${ns.kevBadge(f.kev_exploited)} ${ns.newBadge(f.is_newly_discovered)}</div>
+                          </td>
                           <td class="mono text-xs">${esc(f.current_version)} → ${esc(f.target_version)}</td>
                           <td>${ns.levelBadge(f.patch_level)}</td>
                           <td class="text-xs text-secondary">${esc(f.patch_strategy)}</td>
@@ -450,6 +851,14 @@ window.OpsShield = window.OpsShield || {};
       document.getElementById("uploadArtifactBox").classList.toggle("hidden");
     };
 
+    const dismissAio = document.getElementById("btnDismissAioBanner");
+    if (dismissAio) {
+      dismissAio.onclick = () => {
+        ns.latestAllInOneResult = null;
+        ns.renderPatcher();
+      };
+    }
+
     document.getElementById("btnDoUploadArtifact").onclick = async () => {
       const inp = document.getElementById("artifactFileInput");
       if (!inp.files.length) return ns.toast("请先选择要上传的离线包文件", "warning");
@@ -460,7 +869,17 @@ window.OpsShield = window.OpsShield || {};
       fd.append("component", document.getElementById("upComp").value);
       try {
         const res = await ns.api("/api/bundles/upload", { method: "POST", body: fd });
-        ns.toast(`离线包验签入库成功！SHA256=${res.sha256.slice(0, 12)}，匹配 ${res.matched_findings_count} 项漏洞`, "success");
+        if (res.bundle_type === "all_in_one" && res.three_step_summary) {
+          ns.latestAllInOneResult = res;
+          const s = res.three_step_summary;
+          ns.toast(
+            `二合一总包单次导入三步就绪：库→${s.step1_catalog_version}，重算新发现 ${s.step2_newly_discovered_count} 洞，${s.step3_verified_packages} 补丁包配对完成！`,
+            "success"
+          );
+          await ns.refreshIntelStatus();
+        } else {
+          ns.toast(`离线包验签入库成功！SHA256=${res.sha256.slice(0, 12)}，匹配 ${res.matched_findings_count} 项漏洞`, "success");
+        }
         ns.renderPatcher();
         ns.refreshBadgesOnly();
       } catch (e) {

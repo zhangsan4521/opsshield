@@ -80,6 +80,8 @@ window.OpsShield = window.OpsShield || {};
           <div class="kpi-foot">
             <span class="pill pill-critical">严重 ${k.critical}</span>
             <span class="pill pill-high">高危 ${k.high}</span>
+            ${k.kev_open_count > 0 ? `<span class="pill pill-kev">KEV ${k.kev_open_count}</span>` : ""}
+            ${k.newly_discovered_count > 0 ? `<span class="pill pill-new">NEW ${k.newly_discovered_count}</span>` : ""}
             <span class="pill pill-safe">Backport 免升 ${k.backport_safe}</span>
           </div>
         </div>
@@ -155,7 +157,7 @@ window.OpsShield = window.OpsShield || {};
                             <div style="margin-top:2px;">${ns.archTag(f.arch)} <span class="text-xs text-muted">${esc(f.pkg_manager.toUpperCase())}</span></div>
                           </td>
                           <td>
-                            <div class="mono fw-600">${esc(f.cve_id)}</div>
+                            <div class="mono fw-600">${esc(f.cve_id)} ${ns.kevBadge(f.kev_exploited)} ${ns.newBadge(f.is_newly_discovered)}</div>
                             <div style="margin-top:2px;">${ns.severityBadge(f.severity)} <span class="mono text-xs text-muted">${Number(f.cvss).toFixed(1)}</span></div>
                           </td>
                           <td>
@@ -569,46 +571,133 @@ window.OpsShield = window.OpsShield || {};
   };
 
   /* =========================================================================
-   * VIEW 3: Vulnerability Scanner & Sanitized Manifest
+   * VIEW 3: Vulnerability Scanner & Sanitized Manifest (Plan 1 + Plan 2)
    * ========================================================================= */
   let scanFilter = "all";
+  ns.latestReevalReport = null;
 
   ns.renderScanner = async function () {
     const el = document.getElementById("viewContainer");
-    const [{ findings }, { hosts }, catalog] = await Promise.all([
+    const [{ findings }, { hosts }, intel] = await Promise.all([
       ns.api("/api/findings"),
       ns.api("/api/hosts"),
-      ns.api("/api/catalog"),
+      ns.api("/api/intel/status"),
     ]);
 
     const openCnt = findings.filter((f) => f.status === "open").length;
+    const newCnt = findings.filter((f) => f.is_newly_discovered && f.status === "open").length;
+    const kevCnt = findings.filter((f) => f.kev_exploited && f.status === "open").length;
     const bpCnt = findings.filter((f) => f.finding_type === "backport_fixed").length;
     const staleCnt = findings.filter((f) => f.finding_type === "stale_memory_so").length;
     const l4Cnt = findings.filter((f) => f.patch_level === "L4").length;
 
     const shown = findings.filter((f) => {
       if (scanFilter === "open") return f.status === "open";
+      if (scanFilter === "new") return f.is_newly_discovered && f.status === "open";
+      if (scanFilter === "kev") return f.kev_exploited && f.status === "open";
       if (scanFilter === "backport") return f.finding_type === "backport_fixed";
       if (scanFilter === "stale") return f.finding_type === "stale_memory_so";
       if (scanFilter === "L4") return f.patch_level === "L4";
       return true;
     });
 
+    const rr = ns.latestReevalReport;
+    const reevalHtml = rr
+      ? (() => {
+          const rep = rr.reeval_report || rr;
+          const newly = rep.newly_discovered_findings || [];
+          return `
+          <div class="reeval-report-card">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:15px;">漏洞库升级与存量主机免连机重算增量报告</strong>
+                  <span class="pill pill-safe">SHA256 验签通过</span>
+                  <span class="pill pill-blue">耗时 ${rep.elapsed_ms || 1} ms · 0 远程连机</span>
+                </div>
+                <div class="text-xs text-secondary" style="margin-top:4px;">
+                  知识库版本：<span class="mono fw-600">${esc(rr.previous_version || "-")}</span> → <span class="mono fw-600">${esc(rr.new_version || rep.catalog_version)}</span>
+                  · 新增规则 <strong>${rr.added_count ?? 0}</strong> 条 / 更新 <strong>${rr.updated_count ?? 0}</strong> 条
+                  · 已重算 <strong>${rep.evaluated_hosts_count || 0}</strong> 台存量主机底账，本次新发现 <strong style="color:var(--crimson);">${rep.newly_discovered_count || 0}</strong> 个待修漏洞！
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-xs btn-primary" onclick="OpsShield.exportManifestFlow()">直接生成需求清单</button>
+                <button class="btn btn-xs" id="btnRescanAfterReeval">重新连机复扫刷新底账</button>
+                <button class="btn btn-xs" id="btnDismissReeval">收起</button>
+              </div>
+            </div>
+            ${
+              newly.length
+                ? `<div class="table-wrap"><table class="data-table" style="border:1px solid var(--border);border-radius:8px;">
+                    <thead><tr><th>主机 / 架构</th><th>组件与当前版本</th><th>新发现 CVE</th><th>推荐修复版本</th><th>修复分级</th></tr></thead>
+                    <tbody>
+                      ${newly
+                        .map(
+                          (nf) => `<tr>
+                            <td><span class="fw-600">${esc(nf.host_name)}</span> ${ns.archTag(nf.arch)}</td>
+                            <td><span class="fw-600">${esc(nf.component)}</span> <span class="mono text-xs">${esc(nf.current_version)}</span></td>
+                            <td><span class="mono fw-600">${esc(nf.cve_id)}</span> ${ns.newBadge(true)} ${ns.kevBadge(nf.kev_exploited)} ${ns.severityBadge(nf.severity)}</td>
+                            <td class="mono fw-600" style="color:var(--emerald);">${esc(nf.target_version)}</td>
+                            <td>${ns.levelBadge(nf.patch_level)}</td>
+                          </tr>`
+                        )
+                        .join("")}
+                    </tbody>
+                  </table></div>`
+                : `<div class="text-xs text-muted">本次漏洞库升级未在存量主机软件底账上发现额外新增待修漏洞。</div>`
+            }
+          </div>`;
+        })()
+      : "";
+
     el.innerHTML = `
       <div class="view-header">
         <div>
           <h1 class="view-title">精准漏洞扫描与离线需求清单</h1>
-          <p class="view-desc">100% 只读采集 · 自动识别发行版 Backport 安全回移植（防误报）及 /proc/&lt;pid&gt;/maps 内存旧动态库未重载假修复。</p>
+          <p class="view-desc">100% 只读采集 · 自动持久化软件版本底账（SBOM），支持方案一免连机秒级重算与方案二脱敏快照导出。</p>
         </div>
         <div class="view-actions">
-          <label class="btn" style="cursor:pointer;">
-            导入离线漏洞库 JSON
-            <input type="file" id="catalogFileInput" accept=".json" class="hidden" />
-          </label>
-          <button class="btn" id="btnPreviewManifest">预览/导出脱敏需求清单</button>
-          <button class="btn btn-primary" id="btnRunSelectedScan">执行所选主机扫描</button>
+          <button class="btn" id="btnPreviewManifest">导出缺失补丁需求清单</button>
+          <button class="btn btn-primary" id="btnRunSelectedScan">一键全量连机扫描</button>
         </div>
       </div>
+
+      <!-- Dual Offline Discovery Paths -->
+      <section class="dual-path-bar">
+        <div class="path-card path-plan1">
+          <div style="flex:1;min-width:200px;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="pill pill-blue">方案一</span>
+              <strong class="text-sm">导入离线漏洞库包 · 1 秒免连机重算</strong>
+            </div>
+            <div class="text-xs text-muted" style="margin-top:3px;">上传外网导出的 <span class="mono">opsshield_vulndb_*.json</span>，SHA256 验签并直接基于 SQLite 底账重算新漏洞</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <label class="btn btn-sm btn-primary" style="cursor:pointer;">
+              导入离线漏洞库包
+              <input type="file" id="catalogFileInput" accept=".json" class="hidden" />
+            </label>
+            <button class="btn btn-sm" id="btnInstantReeval" title="不连机直接用当前漏洞库重算存量底账">现库秒级重算</button>
+          </div>
+        </div>
+
+        <div class="path-card path-plan2">
+          <div style="flex:1;min-width:200px;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="pill pill-safe">方案二 · 一趟流</span>
+              <strong class="text-sm">导出脱敏软件快照 (SBOM) 供外网碰撞合包</strong>
+            </div>
+            <div class="text-xs text-muted" style="margin-top:3px;">导出严格脱敏的 <span class="mono">opsshield_sbom_snapshot_*.json</span>（0 密码/私钥），外网打二合一总包单次导回</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-sm btn-emerald" id="btnExportSbom">导出服务器软件快照 (SBOM)</button>
+            <button class="btn btn-sm" onclick="OpsShield.navigate('patcher')">导入二合一总包</button>
+          </div>
+        </div>
+      </section>
+
+      ${reevalHtml}
 
       <!-- Target Host Selection Strip -->
       <div class="panel" style="margin-bottom:16px;">
@@ -626,7 +715,9 @@ window.OpsShield = window.OpsShield || {};
               )
               .join("")}
           </div>
-          <span class="text-xs text-muted">当前漏洞基线：<span class="mono">${esc(catalog.catalog_version)}</span> (${catalog.advisories.length} 条规则)</span>
+          <span class="text-xs text-muted">
+            当前漏洞库：<span class="mono fw-600">${esc(intel.catalog_version)}</span> (${intel.total_rules} 条规则 · KEV ${intel.kev_count} 条)
+          </span>
         </div>
       </div>
 
@@ -634,6 +725,8 @@ window.OpsShield = window.OpsShield || {};
         <div class="filter-pills">
           <button class="filter-pill ${scanFilter === "all" ? "active" : ""}" data-sf="all">全部评估项 (${findings.length})</button>
           <button class="filter-pill ${scanFilter === "open" ? "active" : ""}" data-sf="open">待修复漏洞 (${openCnt})</button>
+          ${newCnt > 0 ? `<button class="filter-pill ${scanFilter === "new" ? "active" : ""}" data-sf="new">NEW 新检出 (${newCnt})</button>` : ""}
+          ${kevCnt > 0 ? `<button class="filter-pill ${scanFilter === "kev" ? "active" : ""}" data-sf="kev">KEV 在野利用 (${kevCnt})</button>` : ""}
           <button class="filter-pill ${scanFilter === "backport" ? "active" : ""}" data-sf="backport">Backport 已修免升 (${bpCnt})</button>
           <button class="filter-pill ${scanFilter === "stale" ? "active" : ""}" data-sf="stale">内存旧 .so 告警 (${staleCnt})</button>
           <button class="filter-pill ${scanFilter === "L4" ? "active" : ""}" data-sf="L4">L4 需重启项 (${l4Cnt})</button>
@@ -647,7 +740,7 @@ window.OpsShield = window.OpsShield || {};
             <thead>
               <tr>
                 <th>主机 / 架构</th>
-                <th>CVE / CVSS</th>
+                <th>CVE / CVSS / 情报标记</th>
                 <th>影响组件与版本演进</th>
                 <th>智能判定标签</th>
                 <th>业务影响分级</th>
@@ -666,8 +759,12 @@ window.OpsShield = window.OpsShield || {};
                         <div style="margin-top:2px;">${ns.archTag(f.arch)} <span class="text-xs text-muted">${esc(f.os_family)}</span></div>
                       </td>
                       <td>
-                        <div class="mono fw-600">${esc(f.cve_id)}</div>
-                        <div style="margin-top:2px;">${ns.severityBadge(f.severity)} <span class="mono text-xs text-muted">CVSS ${Number(f.cvss).toFixed(1)}</span></div>
+                        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                          <span class="mono fw-600">${esc(f.cve_id)}</span>
+                          ${ns.kevBadge(f.kev_exploited)}
+                          ${ns.newBadge(f.is_newly_discovered)}
+                        </div>
+                        <div style="margin-top:3px;">${ns.severityBadge(f.severity)} <span class="mono text-xs text-muted">CVSS ${Number(f.cvss).toFixed(1)}</span></div>
                       </td>
                       <td>
                         <div class="fw-600">${esc(f.component)}</div>
@@ -680,6 +777,10 @@ window.OpsShield = window.OpsShield || {};
                             ? `<span class="pill pill-safe">发行版回移植防误报</span>`
                             : f.finding_type === "stale_memory_so"
                             ? `<span class="pill pill-warning">内存旧 .so 未重载</span>`
+                            : f.discovered_via === "vulndb_import"
+                            ? `<span class="pill pill-blue">方案一免连机重算</span>`
+                            : f.discovered_via === "all_in_one_bundle"
+                            ? `<span class="pill pill-blue">方案二二合一重算</span>`
                             : `<span class="pill pill-neutral">版本基线检出</span>`
                         }
                       </td>
@@ -703,18 +804,57 @@ window.OpsShield = window.OpsShield || {};
       };
     });
 
+    const dismissBtn = document.getElementById("btnDismissReeval");
+    if (dismissBtn) {
+      dismissBtn.onclick = () => {
+        ns.latestReevalReport = null;
+        ns.renderScanner();
+      };
+    }
+    const rescanBtn = document.getElementById("btnRescanAfterReeval");
+    if (rescanBtn) {
+      rescanBtn.onclick = async () => {
+        const res = await ns.api("/api/scan", { method: "POST", body: {} });
+        ns.latestReevalReport = null;
+        ns.toast(`全量连机复扫完成：待修 ${res.open_vulns} 项，软件底账已刷新`, "success");
+        ns.renderScanner();
+        ns.refreshBadgesOnly();
+      };
+    }
+
     document.getElementById("btnRunSelectedScan").onclick = async () => {
       const ids = Array.from(el.querySelectorAll(".scan-host-cb:checked")).map((c) => Number(c.value));
       if (!ids.length) return ns.toast("请至少勾选一台目标主机", "warning");
       try {
         const res = await ns.api("/api/scan", { method: "POST", body: { host_ids: ids } });
+        ns.latestReevalReport = null;
         ns.toast(`只读扫描完成：待修 ${res.open_vulns} 项 · Backport 免升 ${res.backport_safe} 项 · 内存旧库 ${res.stale_memory_so} 项`, "success");
         ns.renderScanner();
+        ns.refreshBadgesOnly();
       } catch (e) {
         ns.toast(e.message, "error");
       }
     };
 
+    document.getElementById("btnInstantReeval").onclick = async () => {
+      try {
+        const rep = await ns.api("/api/scan/reevaluate", { method: "POST", body: {} });
+        ns.latestReevalReport = {
+          previous_version: intel.catalog_version,
+          new_version: rep.catalog_version,
+          added_count: 0,
+          updated_count: 0,
+          reeval_report: rep,
+        };
+        ns.toast(`免连机重算完成 (${rep.elapsed_ms}ms)：待修 ${rep.open_vulns} 项，新发现 ${rep.newly_discovered_count} 项`, "success");
+        ns.renderScanner();
+        ns.refreshBadgesOnly();
+      } catch (e) {
+        ns.toast(e.message, "error");
+      }
+    };
+
+    document.getElementById("btnExportSbom").onclick = () => ns.exportSbomFlow();
     document.getElementById("btnPreviewManifest").onclick = () => ns.exportManifestFlow();
 
     document.getElementById("catalogFileInput").onchange = async (ev) => {
@@ -723,13 +863,53 @@ window.OpsShield = window.OpsShield || {};
       const fd = new FormData();
       fd.append("file", file);
       try {
-        const res = await ns.api("/api/catalog/import", { method: "POST", body: fd });
-        ns.toast(`离线漏洞库已更新 (${res.catalog_version}，共 ${res.advisories_count} 条规则)`, "success");
+        const res = await ns.api("/api/intel/vulndb/import", { method: "POST", body: fd });
+        ns.latestReevalReport = res;
+        ns.toast(
+          `离线漏洞库已升级至 ${res.new_version}（+${res.added_count} 规则），免连机重算新检出 ${res.reeval_report.newly_discovered_count} 个漏洞！`,
+          "success"
+        );
+        await ns.refreshIntelStatus();
+        await ns.refreshBadgesOnly();
         ns.renderScanner();
       } catch (e) {
         ns.toast(e.message, "error");
       }
     };
+  };
+
+  ns.exportSbomFlow = async function () {
+    try {
+      const sbom = await ns.api("/api/sbom/export", { method: "POST", body: {} });
+      ns.latestSbomSnapshot = sbom;
+      const body = `
+        <div class="alert-strip success">
+          <div>
+            <strong>严格脱敏核验通过</strong>：${esc(sbom.redaction_policy)}<br/>
+            已导出 <strong>${sbom.summary.total_hosts}</strong> 台服务器的软件版本底账（共 <strong>${sbom.summary.total_components}</strong> 个组件，涵盖 ${sbom.summary.architectures.join(", ")}）。
+          </div>
+        </div>
+        <div class="code-block" style="max-height:360px;">${esc(JSON.stringify(sbom, null, 2))}</div>
+      `;
+      const footer = `
+        <button class="btn" onclick="OpsShield.closeModal()">关闭</button>
+        <button class="btn btn-emerald" id="btnSendSbomToWorkshop">直接带入模式 B 一趟流碰撞</button>
+        <button class="btn btn-primary" id="btnDownloadSbomJson">下载 ${esc(sbom.filename)}</button>
+      `;
+      ns.openModal("方案二 · 脱敏服务器软件版本快照 (SBOM)", "拷贝至外网联网机导入备包工坊，即可一次构建【最新漏洞库 + 适配补丁】二合一总包", body, footer);
+      document.getElementById("btnDownloadSbomJson").onclick = () => {
+        ns.downloadJson(sbom, sbom.filename);
+        ns.toast(`已下载脱敏 SBOM 快照 ${sbom.filename}`, "success");
+      };
+      document.getElementById("btnSendSbomToWorkshop").onclick = () => {
+        ns.closeModal();
+        ns.workshopTab = "plan2";
+        ns.setWorkMode("online");
+        ns.navigate("workshop");
+      };
+    } catch (e) {
+      ns.toast(e.message, "error");
+    }
   };
 
   ns.exportManifestFlow = async function () {

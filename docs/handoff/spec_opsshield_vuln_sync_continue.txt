@@ -1,0 +1,63 @@
+继续完成 OpsShield「公网最新 CVE 实时同步 + 方案一 + 方案二（一趟流）」升级。上一名工人（Antigravity）在实现中途因登录过期退出，没有提交、没有跑完测试。请在现有半成品上收尾，不要推倒重来，也不要丢掉已经写对的部分。
+
+工程根目录：D:\Users\zf458\Documents\orca_work\workspaces\orca_shield
+Git：本地仓库 main 分支。上一版 V1 提交是 a25b06c。本次改动完成后提交一个干净的 commit 到 main。
+
+## 已知半成品（先读再改，以磁盘为准）
+上一名工人在退出前已经动过这些文件，编辑可能不完整或语法破损，先通读并修到可运行：
+- 新建 app/services/intel_sync.py（约 880 行草稿）：OSV.dev querybatch + CISA KEV、运行时漏洞库、离线漏洞库打包。以磁盘内容为准，补齐缺口，删掉写坏的半截。
+- app/database.py：开始加 sbom_collected_at、kev_exploited、is_newly_discovered、discovered_via、catalog_version、references_json，以及 package_bundles 扩展列。确认迁移对已有 SQLite 幂等，旧库能自动补列。
+- app/services/scanner.py：开始把 load_vuln_catalog 切到运行时库。确认扫描、重算、Backport、内存旧 .so 仍走同一套目录。
+尚未完成（或只写了一部分）：API 路由、方案一导入重算、方案二 SBOM 导出与二合一 zip、前端三个选项卡与顶栏漏洞库胶囊、self-test、pytest、真实公网拉取、Git 提交。
+
+## 环境与红线
+1. 任何测试、构建、缓存前先设置：
+   $env:TEMP = 'D:\Users\zf458\Documents\orca_bots\运维开发专员\tmp'
+   $env:TMP = $env:TEMP
+   $env:PIP_CACHE_DIR = 'D:\Users\zf458\Documents\orca_bots\运维开发专员\tmp\pip_cache'
+   严禁把报告、日志、缓存、临时脚本写入 C 盘（含 C:\Users\...\AppData\Local\Temp）。
+2. 安全护栏不得回退：L1–L4 分级、L4 零自动重启代码级硬锁（Windows 必须 wusa /quiet /norestart）、OpenSSH 防失联看门狗、Backport 防误报、内存旧 .so 检测、全链路密码与私钥脱敏。
+3. 视觉延续清爽企业控制台：深色模式、线性 SVG 图标、tabular-nums。新面板层级清楚，不要挤成一堆。
+4. 本机 Hyper-V/WinNAT 可能占用 8081–8180。冒烟测试不要占用主人可能正在看的 8890。先探测 8890 是否已有进程；若已被占用，用 8891 或其他空闲端口做临时冒烟，测完必须关掉你启动的进程。不要杀掉不是你启动的 8890 进程。
+5. 虚拟环境若已存在，用 D:\Users\zf458\Documents\orca_work\workspaces\orca_shield\.venv 。
+
+## 必须交付的能力
+
+### 1. 公网权威漏洞情报实时同步（app/services/intel_sync.py）
+- 真实 HTTPS，合理超时、User-Agent、失败可降级，但本机能联网时必须真的打到公网并入库：
+  - OSV.dev：POST https://api.osv.dev/v1/querybatch 和/或 GET/POST https://api.osv.dev/v1/query ，覆盖 Nginx、Redis、OpenSSH、OpenSSL、PostgreSQL、MySQL、Tomcat、Docker、Python、Linux Kernel、glibc 等主流组件。
+  - CISA KEV：GET https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json 。命中的 CVE 标记 kev_exploited=true。
+- 与出厂种子库 app/data/vuln_catalog.json 去重合并，运行时库持久化（data/vuln_catalog_runtime.json 或 SQLite，种子库保持不动）。
+- 每次同步给出 catalog_version（如 v2026.12.25-HHMM）、同步时间、来源统计、整库 SHA256、added_count、updated_count、total_rules、kev_count、sample_new_cves。
+
+### 2. 方案一：离线漏洞库更新包 + 免连机秒级重算
+- 扫描后把 OS、架构、glibc、KYSEC、包管理器和已装组件精确版本写入主机底账（含采集时间）。
+- 联网端可下载 opsshield_vulndb_<version>.json，含 schema_type=opsshield_vulndb、版本、时间、来源摘要、SHA256、完整规则。
+- 内网上传后：校验 SHA256 → 合并漏洞库 → 不重新 SSH/WinRM，只用已存底账秒级重算。
+- 返回增量报告：旧版本→新版本、新增/更新规则数、newly_discovered_count，以及主机名 + 当前版本 + 新 CVE + 推荐修复版本 + L1–L4。
+
+### 3. 方案二：一趟流二合一包
+- 内网导出 opsshield_sbom_snapshot_YYYYMMDD.json，schema_type=opsshield_sbom_snapshot。含主机标识、OS、arch、pkg_manager、glibc、kysec、组件精确版本。绝不包含密码、私钥、凭据。
+- 联网端可上传该快照，或一键载入本机当前资产快照。流程：可选先拉最新 CVE → 用最新库碰撞快照 → 构建 opsshield_allinone_bundle_YYYYMMDD.zip。
+- zip 内 manifest.json 的 bundle_type 为 all_in_one，并包含 vuln_db/opsshield_vulndb.json、collision_summary.json、packages/<os>-<arch>/ 下的补丁与依赖、SHA256、L1–L4 安装/回滚脚本。支持下载，也支持直接投递到离线制品库。
+- 内网上传 all_in_one zip 时在一个流程内：验签并更新漏洞库、对存量底账秒级重算、验签入库补丁并与待修漏洞配对。
+- 成功响应要能让前端展示三步就绪：漏洞库版本与规则数、重算检出数与新发现数、已验签配对的补丁包数量。
+
+### 4. 界面
+- 顶栏漏洞库版本胶囊：版本 + 规则数，点击可看详情、在线同步、离线导入导出。
+- 模式 A「漏洞与需求清单」：导入离线漏洞库包（秒级免连机重算）、导出 SBOM 快照、一键全量扫描、导出缺失补丁需求清单。新检出标 NEW，KEV 标「在野利用 KEV」。重算后有增量对比卡。
+- 模式 B「联网批量备包工坊」：公网情报同步台（OSV.dev + CISA KEV、版本、规则数、KEV 数、立即拉取、下载离线漏洞库包，拉取中有加载态和新增 CVE 摘要）。下方三个选项卡，默认第一个：
+  1. 方案二 · 导入内网 SBOM 快照一趟流
+  2. 方案一配套 · 导入缺失补丁需求清单备包
+  3. 手动按系统 + 架构 + 组件检索备包
+
+### 5. 验收（全部要有命令输出，不能只说做了）
+- 真实跑一次公网同步，记录规则数量、KEV 数量、至少 3 个真实 CVE ID。网络失败时写明错误，修好重试，不要用假数据冒充在线结果。自动化测试里的 0day 注入必须与真实在线结果分开，测试不依赖外网。
+- 扩展 run_server.py --self-test 与 tests/test_opsshield.py：
+  - 方案一：外部漏洞库包注入一条模拟新 CVE → 上传 → 不连机重算 → 对应存量主机检出 NEW。
+  - 方案二：导出 SBOM 断言无 password/secret/token/private_key/credential 字段 → 外网碰撞并打出 all_in_one zip → 在旧库/空白运行时库上单次上传 → 漏洞库升级、新漏洞检出、补丁已配对，并能跑通 Dry-Run 与灰度热修复。
+  - 原有 4 个 E2E 与 7 段自检不得回退。
+- 全部前端 JS 通过 node --check。
+- 临时端口 HTTP 冒烟覆盖新增接口与原有主要路由，测完关闭临时进程。
+- git commit 到 main，工作区干净。提交说明用中文，写清方案一与方案二。
+- 结束时调用 worker_done，汇报：新增/修改文件、公网真实拉取数量与示例 CVE、方案一与方案二测试结果、冒烟端口、commit hash。不要把服务长期留在后台。

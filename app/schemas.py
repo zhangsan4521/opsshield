@@ -87,3 +87,32 @@ class PatchPlanRequest(BaseModel):
 
 class RollbackRequest(BaseModel):
     reason: str = Field(default="运维人工触发一键回滚")
+
+
+class IntelSyncRequest(BaseModel):
+    max_per_component: int = Field(default=4, ge=1, le=15)
+
+
+class ReevaluateRequest(BaseModel):
+    host_ids: Optional[List[int]] = None
+
+
+class SbomExportRequest(BaseModel):
+    host_ids: Optional[List[int]] = None
+
+
+class SbomCollideRequest(BaseModel):
+    sbom: Optional[Dict[str, Any]] = None
+    use_current_hosts: bool = False
+    sync_public_first: bool = False
+    max_per_component: int = Field(default=4, ge=1, le=15)
+
+
+class BuildAllInOneRequest(BaseModel):
+    bundle_name: str = Field(default="")
+    sbom: Optional[Dict[str, Any]] = None
+    use_current_hosts: bool = False
+    sync_public_first: bool = False
+    verify_online: bool = True
+    deliver_to_offline_repo: bool = True
+

@@ -49,6 +49,15 @@
       </div>
 
       <div class="topbar-right">
+        <button class="vulndb-pill" id="btnVulnDbPill" title="查看漏洞库详情、联网拉取最新 CVE 或导入/导出离线漏洞库包">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="8" ry="3"/>
+            <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>
+            <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/>
+          </svg>
+          <span id="topbarCatalogVer" class="mono">漏洞库加载中...</span>
+          <span class="vulndb-kev-tag hidden" id="topbarKevBadge"></span>
+        </button>
         <span class="safety-pill" title="扫描 100% 只读 · 凭证脱敏 · L4 严禁自动重启">
           <span class="dot-live"></span>
           <span>零重启安全硬锁已启用</span>

@@ -117,6 +117,21 @@ window.OpsShield = window.OpsShield || {};
     return `<span class="arch-tag ${isArm ? "arm" : ""}">${ns.escapeHtml(arch)}</span>`;
   };
 
+  ns.kevBadge = function (isKev) {
+    return isKev ? `<span class="pill pill-kev">在野利用 KEV</span>` : "";
+  };
+
+  ns.newBadge = function (isNew) {
+    return isNew ? `<span class="pill pill-new">NEW 新检出</span>` : "";
+  };
+
+  ns.bundleTypeBadge = function (btype) {
+    if (btype === "all_in_one") {
+      return `<span class="pill pill-blue">二合一总包 (库+补丁)</span>`;
+    }
+    return `<span class="pill pill-neutral">补丁包</span>`;
+  };
+
   ns.topologyLabel = function (topo) {
     return { standalone: "单机节点", cluster_node: "集群节点", lb_node: "负载均衡双节点" }[topo] || topo;
   };

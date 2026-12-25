@@ -191,3 +191,182 @@ def test_patch_hard_lock_dry_run_canary_probe_failure_and_rollback(client: TestC
     dash = client.get("/api/dashboard")
     assert dash.status_code == 200
     assert dash.json()["kpis"]["total_hosts"] == 5
+
+
+def test_plan1_offline_vulndb_import_and_instant_reeval(client: TestClient):
+    """Plan 1 E2E: Export offline vulndb -> inject simulated 0day -> upload -> verify SHA256 + instant re-eval detects NEW."""
+    from app.services.intel_sync import compute_advisories_sha256
+
+    # 1. Verify intel status & export offline vulndb
+    st = client.get("/api/intel/status")
+    assert st.status_code == 200
+    assert st.json()["total_rules"] >= 10
+
+    exp = client.get("/api/intel/vulndb/export")
+    assert exp.status_code == 200
+    pkg = exp.json()
+    assert pkg["schema_type"] == "opsshield_vulndb"
+    assert pkg["sha256"]
+
+    # 2. Tampered SHA256 must be rejected
+    tampered = dict(pkg)
+    tampered["sha256"] = "0" * 64
+    bad_up = client.post(
+        "/api/intel/vulndb/import",
+        files={"file": ("tampered.json", json.dumps(tampered).encode("utf-8"), "application/json")},
+    )
+    assert bad_up.status_code == 400
+
+    # 3. Inject simulated 0day CVE affecting nginx < 1.26.9 (hits Kylin Server nginx 1.24.0)
+    pkg["catalog_version"] = "v2026.12.26-plan1-0day"
+    pkg["advisories"].append({
+        "cve_id": "CVE-2026-88001",
+        "component": "nginx",
+        "cvss": 9.8,
+        "severity": "critical",
+        "title": "PyTest 模拟 0day: Nginx HTTP/3 远程代码执行漏洞",
+        "affected_below": "1.26.9",
+        "fixed_version": "1.26.9",
+        "backport_fixed": {},
+        "default_patch_level": "L1",
+        "cluster_patch_level": "L1",
+        "os_families": ["kylin-server", "ubuntu", "centos"],
+        "kev_exploited": True,
+        "source": "PyTest-Plan1-0day",
+        "match_mode": "version",
+    })
+    pkg["sha256"] = compute_advisories_sha256(pkg["advisories"])
+
+    # 4. Upload to intranet -> instant in-memory re-evaluation without SSH/WinRM
+    up = client.post(
+        "/api/intel/vulndb/import",
+        files={"file": ("opsshield_vulndb_p1.json", json.dumps(pkg, ensure_ascii=False).encode("utf-8"), "application/json")},
+    )
+    assert up.status_code == 200
+    res = up.json()
+    assert res["sha256_verified"] is True
+    assert res["new_version"] == "v2026.12.26-plan1-0day"
+    assert res["added_count"] == 1
+
+    reeval = res["reeval_report"]
+    assert reeval["newly_discovered_count"] >= 1
+    assert reeval["elapsed_ms"] < 5000
+    new_ids = [f["cve_id"] for f in reeval["newly_discovered_findings"]]
+    assert "CVE-2026-88001" in new_ids
+
+    # 5. Confirm findings API returns NEW + KEV badges
+    findings = client.get("/api/findings?status=open").json()["findings"]
+    hit = [f for f in findings if f["cve_id"] == "CVE-2026-88001"]
+    assert hit and hit[0]["is_newly_discovered"] is True and hit[0]["kev_exploited"] is True
+
+
+def test_plan2_sbom_allinone_single_upload_and_canary_hotpatch(client: TestClient):
+    """Plan 2 E2E: Export sanitized SBOM -> collide externally with new 0day -> build all_in_one zip -> single upload on clean intranet -> Dry-Run & Canary hot-patch."""
+    from app.services.intel_sync import compute_advisories_sha256, runtime_catalog_path, verify_and_merge_vulndb_package
+
+    # 1. Intranet exports SBOM snapshot -> assert ZERO sensitive credentials/keys
+    sbom_resp = client.post("/api/sbom/export", json={})
+    assert sbom_resp.status_code == 200
+    sbom = sbom_resp.json()
+    assert sbom["schema_type"] == "opsshield_sbom_snapshot"
+    assert sbom["sanitized"] is True
+    assert len(sbom["hosts"]) == 5
+
+    raw_sbom_lower = json.dumps(sbom, ensure_ascii=False).lower()
+    for sensitive in ("password", "secret", "token", "private_key", "credential", "seed_mock"):
+        assert sensitive not in raw_sbom_lower, f"Sensitive keyword leaked in SBOM: {sensitive}"
+
+    # 2. External machine has a newer catalog containing a newly disclosed 0day for Redis
+    exp_vdb = client.get("/api/intel/vulndb/export").json()
+    exp_vdb["catalog_version"] = "v2026.12.26-plan2-0day"
+    exp_vdb["advisories"].append({
+        "cve_id": "CVE-2026-88002",
+        "component": "redis",
+        "cvss": 9.4,
+        "severity": "critical",
+        "title": "PyTest 模拟 0day: Redis RESP3 协议远程堆溢出漏洞",
+        "affected_below": "7.0.19",
+        "fixed_version": "7.0.19",
+        "backport_fixed": {},
+        "default_patch_level": "L3",
+        "cluster_patch_level": "L2",
+        "os_families": ["kylin-server", "ubuntu", "centos", "windows"],
+        "kev_exploited": True,
+        "source": "PyTest-Plan2-0day",
+        "match_mode": "version",
+    })
+    exp_vdb["sha256"] = compute_advisories_sha256(exp_vdb["advisories"])
+    verify_and_merge_vulndb_package(exp_vdb, source_label="pytest_external_sync")
+
+    # 3. External machine collides SBOM snapshot & builds all_in_one .zip
+    col_resp = client.post("/api/workshop/collide-sbom", json={"sbom": sbom, "sync_public_first": False})
+    assert col_resp.status_code == 200
+    col = col_resp.json()["collision"]
+    assert any(f["cve_id"] == "CVE-2026-88002" for f in col["open_findings"])
+    assert col["summary"]["deduplicated_packages_count"] >= 5
+
+    build_resp = client.post(
+        "/api/workshop/build-allinone",
+        json={
+            "bundle_name": "PyTest_AllInOne_Bundle",
+            "sbom": sbom,
+            "sync_public_first": False,
+            "verify_online": False,
+            "deliver_to_offline_repo": False,
+        },
+    )
+    assert build_resp.status_code == 200
+    built = build_resp.json()
+    assert built["bundle_type"] == "all_in_one"
+
+    dl = client.get(built["download_url"])
+    assert dl.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(dl.content), "r") as zf:
+        names = zf.namelist()
+        assert "manifest.json" in names
+        assert "vuln_db/opsshield_vulndb.json" in names
+        assert "collision_summary.json" in names
+        assert "SHA256SUMS" in names
+        mf = json.loads(zf.read("manifest.json").decode("utf-8"))
+        assert mf["bundle_type"] == "all_in_one"
+
+    # 4. Simulate clean/old air-gapped intranet (delete runtime catalog -> back to seed, rescan)
+    if runtime_catalog_path().exists():
+        runtime_catalog_path().unlink()
+    client.post("/api/scan", json={})
+    before_findings = client.get("/api/findings?status=open").json()["findings"]
+    assert not any(f["cve_id"] == "CVE-2026-88002" for f in before_findings)
+
+    # 5. Single upload of all_in_one .zip completes 3 steps atomically!
+    up = client.post(
+        "/api/bundles/upload",
+        files={"file": (built["filename"], dl.content, "application/zip")},
+    )
+    assert up.status_code == 200
+    up_res = up.json()
+    assert up_res["bundle_type"] == "all_in_one"
+    ts3 = up_res["three_step_summary"]
+    assert ts3["step1_catalog_version"] == "v2026.12.26-plan2-0day"
+    assert ts3["step2_newly_discovered_count"] >= 1
+    assert any(f["cve_id"] == "CVE-2026-88002" for f in ts3["step2_newly_discovered_findings"])
+    assert ts3["step3_matched_findings_count"] >= 5
+
+    # 6. Verify the newly discovered 0day finding can immediately run Dry-Run & Canary hot-patch!
+    after_findings = client.get("/api/findings?status=open").json()["findings"]
+    target_0day = [f for f in after_findings if f["cve_id"] == "CVE-2026-88002"]
+    assert target_0day and target_0day[0]["is_newly_discovered"] is True
+
+    dry = client.post(
+        "/api/patch/plan",
+        json={"finding_ids": [target_0day[0]["id"]], "mode": "dry_run", "bundle_id": up_res["id"]},
+    )
+    assert dry.status_code == 200
+    assert dry.json()["status"] == "preview"
+
+    canary = client.post(
+        "/api/patch/plan",
+        json={"finding_ids": [target_0day[0]["id"]], "mode": "canary", "bundle_id": up_res["id"]},
+    )
+    assert canary.status_code == 200
+    assert canary.json()["status"] == "succeeded"
+    assert len(canary.json()["snapshots"]) == 1

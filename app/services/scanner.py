@@ -7,41 +7,32 @@ import platform
 import re
 import socket
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.database import add_audit_log, get_conn, get_data_dir, now_iso, redact_text, serialize_host
+from app.services.intel_sync import load_runtime_catalog, save_runtime_catalog
 
 DEFAULT_CATALOG_PATH = Path(__file__).resolve().parent.parent / "data" / "vuln_catalog.json"
 
 
-def _custom_catalog_path() -> Path:
-    return get_data_dir() / "custom_vuln_catalog.json"
-
-
 def load_vuln_catalog() -> Dict[str, Any]:
-    custom = _custom_catalog_path()
-    if custom.exists():
-        try:
-            return json.loads(custom.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return json.loads(DEFAULT_CATALOG_PATH.read_text(encoding="utf-8"))
+    return load_runtime_catalog()
 
 
 def save_custom_catalog(catalog: Dict[str, Any]) -> Dict[str, Any]:
     if "advisories" not in catalog or not isinstance(catalog["advisories"], list):
         raise ValueError("漏洞库 JSON 缺少 advisories 数组字段")
-    custom = _custom_catalog_path()
-    custom.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
+    saved = save_runtime_catalog(catalog)
     add_audit_log(
         category="scan",
         action="导入离线漏洞库",
-        target=catalog.get("catalog_version", "custom"),
+        target=saved.get("catalog_version", "custom"),
         result="success",
-        detail={"advisories_count": len(catalog["advisories"])},
+        detail={"advisories_count": len(saved["advisories"]), "kev_count": saved.get("kev_count", 0)},
     )
-    return catalog
+    return saved
 
 
 def parse_version_tuple(version_str: str) -> Tuple[Any, ...]:
@@ -350,6 +341,8 @@ def evaluate_host_findings(host: Dict[str, Any], catalog: Dict[str, Any]) -> Lis
     comp_map = {c["name"].lower(): c for c in components}
 
     for adv in advisories:
+        if adv.get("match_mode") == "advisory_only":
+            continue
         if os_family not in adv.get("os_families", []):
             continue
         comp_name = adv["component"].lower()
@@ -363,12 +356,15 @@ def evaluate_host_findings(host: Dict[str, Any], catalog: Dict[str, Any]) -> Lis
         severity = adv.get("severity", "high")
         patch_level = _resolve_patch_level(adv, topology)
         strategy_label = PATCH_STRATEGY_LABELS.get(patch_level, patch_level)
+        kev_exploited = bool(adv.get("kev_exploited", False))
+        references = list(adv.get("references") or [])
+        cat_ver = str(catalog.get("catalog_version") or "")
 
         # Special handling for Windows KB cumulative update
         if comp_name == "windows-kb":
             req_kb = adv.get("required_kb", "")
             installed_kbs = [k.upper() for k in comp.get("installed_kbs", [])]
-            if req_kb and req_kb.upper() not in installed_kbs and compare_versions(cur_ver, adv["affected_below"]) < 0:
+            if req_kb and req_kb.upper() not in installed_kbs and adv.get("affected_below") and compare_versions(cur_ver, adv["affected_below"]) < 0:
                 findings.append({
                     "host_id": host["id"],
                     "cve_id": cve_id,
@@ -386,6 +382,9 @@ def evaluate_host_findings(host: Dict[str, Any], catalog: Dict[str, Any]) -> Lis
                     "os_family": os_family,
                     "arch": arch,
                     "pkg_manager": pkg_manager,
+                    "kev_exploited": kev_exploited,
+                    "references": references,
+                    "catalog_version": cat_ver,
                 })
             continue
 
@@ -421,6 +420,9 @@ def evaluate_host_findings(host: Dict[str, Any], catalog: Dict[str, Any]) -> Lis
                         "os_family": os_family,
                         "arch": arch,
                         "pkg_manager": pkg_manager,
+                        "kev_exploited": kev_exploited,
+                        "references": references,
+                        "catalog_version": cat_ver,
                     })
                 else:
                     findings.append({
@@ -440,12 +442,17 @@ def evaluate_host_findings(host: Dict[str, Any], catalog: Dict[str, Any]) -> Lis
                         "os_family": os_family,
                         "arch": arch,
                         "pkg_manager": pkg_manager,
+                        "kev_exploited": kev_exploited,
+                        "references": references,
+                        "catalog_version": cat_ver,
                     })
                 continue
 
         # 2. Check affected range or branch rules
         is_vulnerable = False
-        target_version = bp_fixed if bp_fixed else adv["fixed_version"]
+        target_version = bp_fixed if bp_fixed else adv.get("fixed_version", "")
+        affected_below = adv.get("affected_below", "")
+        affected_intro = str(adv.get("affected_introduced") or "0").strip()
 
         branch_rules = adv.get("branch_rules") or []
         if branch_rules:
@@ -457,16 +464,29 @@ def evaluate_host_findings(host: Dict[str, Any], catalog: Dict[str, Any]) -> Lis
                         is_vulnerable = True
                         target_version = bp_fixed if (bp_fixed and cur_ver.startswith(_strip_distro_release(bp_fixed)[:3])) else rule["fixed_version"]
                     break
-            if not matched_branch and compare_versions(_strip_distro_release(cur_ver), adv["affected_below"]) < 0:
+            if not matched_branch and affected_below and compare_versions(_strip_distro_release(cur_ver), affected_below) < 0:
                 is_vulnerable = True
         elif adv.get("affected_range"):
             low_v, high_v = adv["affected_range"]
             base_v = _strip_distro_release(cur_ver)
             if compare_versions(base_v, low_v) >= 0 and compare_versions(base_v, high_v) < 0:
                 is_vulnerable = True
-        else:
-            if compare_versions(cur_ver, adv["affected_below"]) < 0:
-                is_vulnerable = True
+        elif affected_below:
+            # For distro-specific OSV Ubuntu rules, compare full version when same base branch or standard semver
+            if "ubuntu" in affected_below.lower() and "-" in cur_ver:
+                if _strip_distro_release(cur_ver) == _strip_distro_release(affected_below) and compare_versions(cur_ver, affected_below) < 0:
+                    is_vulnerable = True
+            elif "ubuntu" in affected_below.lower() and "-" not in cur_ver:
+                # Distro-specific Ubuntu patch string should not match unrelated upstream versions unless base matches
+                if _strip_distro_release(cur_ver) == _strip_distro_release(affected_below):
+                    is_vulnerable = True
+            else:
+                if compare_versions(cur_ver, affected_below) < 0:
+                    if affected_intro and affected_intro != "0":
+                        if compare_versions(_strip_distro_release(cur_ver), affected_intro) >= 0:
+                            is_vulnerable = True
+                    else:
+                        is_vulnerable = True
 
         # Avoid flagging if cur_ver already equals target_version
         if is_vulnerable and cur_ver == target_version:
@@ -498,6 +518,9 @@ def evaluate_host_findings(host: Dict[str, Any], catalog: Dict[str, Any]) -> Lis
                 "os_family": os_family,
                 "arch": arch,
                 "pkg_manager": pkg_manager,
+                "kev_exploited": kev_exploited,
+                "references": references,
+                "catalog_version": cat_ver,
             })
 
     return findings
@@ -543,6 +566,7 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
             host["_raw_secret"] = raw_secret
 
             # Live read-only fingerprint refresh for local / ssh hosts
+            scan_ts = now_iso()
             if host["protocol"] == "local":
                 fp = collect_local_host_fingerprint()
                 host.update(fp)
@@ -550,7 +574,7 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
                     """
                     UPDATE hosts SET os_family=?, os_name=?, os_version=?, arch=?, pkg_manager=?,
                         kernel_version=?, glibc_version=?, installed_components_json=?, runtime_maps_json=?,
-                        last_scan_at=?, updated_at=?
+                        last_scan_at=?, sbom_collected_at=?, updated_at=?
                     WHERE id=?
                     """,
                     (
@@ -558,7 +582,7 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
                         fp["kernel_version"], fp["glibc_version"],
                         json.dumps(fp["installed_components"], ensure_ascii=False),
                         json.dumps(fp["runtime_maps"], ensure_ascii=False),
-                        now_iso(), now_iso(), host["id"],
+                        scan_ts, scan_ts, scan_ts, host["id"],
                     ),
                 )
             elif host["protocol"] == "ssh":
@@ -569,7 +593,7 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
                         """
                         UPDATE hosts SET os_family=?, arch=?, pkg_manager=?, kernel_version=?, glibc_version=?,
                             kysec_mode=?, installed_components_json=?, runtime_maps_json=?,
-                            status='online', last_scan_at=?, updated_at=?
+                            status='online', last_scan_at=?, sbom_collected_at=?, updated_at=?
                         WHERE id=?
                         """,
                         (
@@ -577,17 +601,23 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
                             fp["glibc_version"], fp["kysec_mode"],
                             json.dumps(fp["installed_components"], ensure_ascii=False),
                             json.dumps(fp["runtime_maps"], ensure_ascii=False),
-                            now_iso(), now_iso(), host["id"],
+                            scan_ts, scan_ts, scan_ts, host["id"],
                         ),
                     )
                 else:
-                    conn.execute("UPDATE hosts SET last_scan_at=?, updated_at=? WHERE id=?", (now_iso(), now_iso(), host["id"]))
+                    conn.execute(
+                        "UPDATE hosts SET last_scan_at=?, sbom_collected_at=?, updated_at=? WHERE id=?",
+                        (scan_ts, scan_ts, scan_ts, host["id"]),
+                    )
             else:
-                conn.execute("UPDATE hosts SET last_scan_at=?, updated_at=? WHERE id=?", (now_iso(), now_iso(), host["id"]))
+                conn.execute(
+                    "UPDATE hosts SET last_scan_at=?, sbom_collected_at=?, updated_at=? WHERE id=?",
+                    (scan_ts, scan_ts, scan_ts, host["id"]),
+                )
 
             host_findings = evaluate_host_findings(host, catalog)
 
-            # Clear old open/safe_backport findings for this host while preserving pending_reboot / patched records if still applicable
+            # Preserve previously-marked NEW flags if still open, or clear for live scan
             conn.execute(
                 "DELETE FROM findings WHERE host_id=? AND status IN ('open', 'safe_backport', 'rolled_back')",
                 (host["id"],),
@@ -611,19 +641,26 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
                         scan_job_id, host_id, cve_id, cvss, severity, component,
                         current_version, target_version, finding_type, patch_level,
                         patch_strategy, status, reason, memory_pids_json,
-                        os_family, arch, pkg_manager, detected_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        os_family, arch, pkg_manager, kev_exploited, is_newly_discovered,
+                        discovered_via, catalog_version, references_json, detected_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'live_scan', ?, ?, ?, ?)
                     """,
                     (
                         scan_job_id, f["host_id"], f["cve_id"], f["cvss"], f["severity"], f["component"],
                         f["current_version"], f["target_version"], f["finding_type"], f["patch_level"],
                         f["patch_strategy"], f["status"], f["reason"],
                         json.dumps(f["memory_pids"], ensure_ascii=False),
-                        f["os_family"], f["arch"], f["pkg_manager"], now_t, now_t,
+                        f["os_family"], f["arch"], f["pkg_manager"],
+                        1 if f.get("kev_exploited") else 0,
+                        f.get("catalog_version") or catalog.get("catalog_version", ""),
+                        json.dumps(f.get("references") or [], ensure_ascii=False),
+                        now_t, now_t,
                     ),
                 )
                 f["id"] = cur_f.lastrowid
                 f["host_name"] = host["name"]
+                f["is_newly_discovered"] = 0
+                f["discovered_via"] = "live_scan"
                 all_new_findings.append(f)
 
             scanned_hosts.append({"id": host["id"], "name": host["name"], "arch": host["arch"], "os_family": host["os_family"]})
@@ -668,4 +705,207 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
         "finished_at": ts_end,
         **summary,
         "findings": all_new_findings,
+    }
+
+
+def reevaluate_stored_hosts(
+    host_ids: Optional[List[int]] = None,
+    discovered_via: str = "vulndb_import",
+) -> Dict[str, Any]:
+    """Plan 1 / Plan 2 instant offline re-evaluation against stored host SBOMs (ZERO SSH/WinRM connections)."""
+    t0 = time.time()
+    catalog = load_vuln_catalog()
+    cat_ver = str(catalog.get("catalog_version") or "")
+    ts_start = now_iso()
+
+    with get_conn() as conn:
+        if host_ids:
+            placeholders = ",".join("?" for _ in host_ids)
+            rows = conn.execute(f"SELECT * FROM hosts WHERE id IN ({placeholders}) ORDER BY id", host_ids).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM hosts ORDER BY id").fetchall()
+
+        cur = conn.execute(
+            """
+            INSERT INTO scan_jobs (
+                scope, host_ids_json, total_hosts, total_findings,
+                critical_count, high_count, medium_count, backport_safe_count, stale_mem_count,
+                status, started_at, finished_at, summary_json
+            ) VALUES (?, ?, ?, 0, 0, 0, 0, 0, 0, 'running', ?, ?, '{}')
+            """,
+            (
+                f"offline_reeval:{discovered_via}",
+                json.dumps([r["id"] for r in rows]),
+                len(rows),
+                ts_start,
+                ts_start,
+            ),
+        )
+        scan_job_id = cur.lastrowid
+
+        all_findings: List[Dict[str, Any]] = []
+        newly_discovered: List[Dict[str, Any]] = []
+        evaluated_hosts: List[Dict[str, Any]] = []
+
+        for row in rows:
+            host = serialize_host(row)
+            # Capture pre-existing finding keys for incremental diffing
+            prev_rows = conn.execute(
+                "SELECT cve_id, component, status FROM findings WHERE host_id=?",
+                (host["id"],),
+            ).fetchall()
+            prev_all_keys = {(str(r["cve_id"]).upper(), str(r["component"]).lower()) for r in prev_rows}
+            preserved_keys = {
+                (str(r["cve_id"]).upper(), str(r["component"]).lower())
+                for r in prev_rows
+                if r["status"] in ("patched", "pending_reboot")
+            }
+
+            # Pure in-memory evaluation from persisted SBOM底账 (NO remote connection!)
+            host_findings = evaluate_host_findings(host, catalog)
+
+            conn.execute(
+                "DELETE FROM findings WHERE host_id=? AND status IN ('open', 'safe_backport', 'rolled_back')",
+                (host["id"],),
+            )
+
+            now_t = now_iso()
+            for f in host_findings:
+                key = (str(f["cve_id"]).upper(), str(f["component"]).lower())
+                if key in preserved_keys:
+                    continue
+                is_new = 1 if (f["status"] == "open" and key not in prev_all_keys) else 0
+                via = discovered_via if is_new else "offline_reeval"
+
+                cur_f = conn.execute(
+                    """
+                    INSERT INTO findings (
+                        scan_job_id, host_id, cve_id, cvss, severity, component,
+                        current_version, target_version, finding_type, patch_level,
+                        patch_strategy, status, reason, memory_pids_json,
+                        os_family, arch, pkg_manager, kev_exploited, is_newly_discovered,
+                        discovered_via, catalog_version, references_json, detected_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        scan_job_id,
+                        f["host_id"],
+                        f["cve_id"],
+                        f["cvss"],
+                        f["severity"],
+                        f["component"],
+                        f["current_version"],
+                        f["target_version"],
+                        f["finding_type"],
+                        f["patch_level"],
+                        f["patch_strategy"],
+                        f["status"],
+                        f["reason"],
+                        json.dumps(f["memory_pids"], ensure_ascii=False),
+                        f["os_family"],
+                        f["arch"],
+                        f["pkg_manager"],
+                        1 if f.get("kev_exploited") else 0,
+                        is_new,
+                        via,
+                        cat_ver,
+                        json.dumps(f.get("references") or [], ensure_ascii=False),
+                        now_t,
+                        now_t,
+                    ),
+                )
+                f["id"] = cur_f.lastrowid
+                f["host_name"] = host["name"]
+                f["is_newly_discovered"] = is_new
+                f["discovered_via"] = via
+                f["catalog_version"] = cat_ver
+                all_findings.append(f)
+
+                if is_new:
+                    newly_discovered.append({
+                        "finding_id": f["id"],
+                        "host_id": host["id"],
+                        "host_name": host["name"],
+                        "os_family": host["os_family"],
+                        "arch": host["arch"],
+                        "component": f["component"],
+                        "current_version": f["current_version"],
+                        "target_version": f["target_version"],
+                        "cve_id": f["cve_id"],
+                        "cvss": f["cvss"],
+                        "severity": f["severity"],
+                        "patch_level": f["patch_level"],
+                        "patch_strategy": f["patch_strategy"],
+                        "kev_exploited": bool(f.get("kev_exploited")),
+                        "reason": f["reason"],
+                    })
+
+            evaluated_hosts.append({
+                "id": host["id"],
+                "name": host["name"],
+                "arch": host["arch"],
+                "os_family": host["os_family"],
+                "sbom_collected_at": host.get("sbom_collected_at") or host.get("last_scan_at") or "",
+            })
+
+        open_findings = [f for f in all_findings if f["status"] == "open"]
+        critical_cnt = sum(1 for f in open_findings if f["severity"] == "critical")
+        high_cnt = sum(1 for f in open_findings if f["severity"] == "high")
+        medium_cnt = sum(1 for f in open_findings if f["severity"] == "medium")
+        bp_cnt = sum(1 for f in all_findings if f["finding_type"] == "backport_fixed")
+        stale_cnt = sum(1 for f in all_findings if f["finding_type"] == "stale_memory_so")
+        kev_open_cnt = sum(1 for f in open_findings if f.get("kev_exploited"))
+
+        elapsed_ms = max(1, int((time.time() - t0) * 1000))
+        ts_end = now_iso()
+        summary = {
+            "mode": "offline_instant_reeval",
+            "discovered_via": discovered_via,
+            "catalog_version": cat_ver,
+            "evaluated_hosts_count": len(evaluated_hosts),
+            "open_vulns": len(open_findings),
+            "critical": critical_cnt,
+            "high": high_cnt,
+            "medium": medium_cnt,
+            "kev_open_count": kev_open_cnt,
+            "backport_safe": bp_cnt,
+            "stale_memory_so": stale_cnt,
+            "newly_discovered_count": len(newly_discovered),
+            "elapsed_ms": elapsed_ms,
+        }
+        conn.execute(
+            """
+            UPDATE scan_jobs SET total_findings=?, critical_count=?, high_count=?, medium_count=?,
+                backport_safe_count=?, stale_mem_count=?, status='completed', finished_at=?, summary_json=?
+            WHERE id=?
+            """,
+            (
+                len(open_findings),
+                critical_cnt,
+                high_cnt,
+                medium_cnt,
+                bp_cnt,
+                stale_cnt,
+                ts_end,
+                json.dumps(summary, ensure_ascii=False),
+                scan_job_id,
+            ),
+        )
+        add_audit_log(
+            category="scan",
+            action="免连机秒级重算存量主机漏洞底账",
+            target=f"{len(evaluated_hosts)} 台主机 · 库 {cat_ver}",
+            result="success",
+            detail=summary,
+            conn=conn,
+        )
+
+    newly_discovered.sort(key=lambda x: (1 if x["kev_exploited"] else 0, float(x["cvss"])), reverse=True)
+    return {
+        "scan_job_id": scan_job_id,
+        "started_at": ts_start,
+        "finished_at": ts_end,
+        **summary,
+        "evaluated_hosts": evaluated_hosts,
+        "newly_discovered_findings": newly_discovered,
     }

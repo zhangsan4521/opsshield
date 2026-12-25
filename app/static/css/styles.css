@@ -1036,16 +1036,182 @@ table.data-table {
 .alert-strip.info { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand); }
 .alert-strip.success { background: var(--emerald-bg); border-color: var(--emerald-border); color: var(--emerald); }
 
+/* Topbar VulnDB Capsule Pill */
+.vulndb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand);
+  background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+.vulndb-pill:hover {
+  box-shadow: var(--shadow-sm);
+  border-color: var(--brand);
+}
+.vulndb-kev-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--crimson-bg);
+  color: var(--crimson);
+  border: 1px solid var(--crimson-border);
+  font-weight: 700;
+}
+
+/* KEV & NEW Badges */
+.pill-kev {
+  background: var(--crimson);
+  color: #FFFFFF;
+  border-color: var(--crimson);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.pill-new {
+  background: var(--brand);
+  color: #FFFFFF;
+  border-color: var(--brand);
+  font-weight: 700;
+}
+
+/* Mode B Public CVE Intel Sync Console */
+.intel-console {
+  background: var(--bg-surface);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-sm);
+}
+.intel-console-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.intel-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+.intel-metric-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+.intel-metric-label { font-size: 11.5px; color: var(--text-muted); }
+.intel-metric-val { font-size: 15px; font-weight: 700; color: var(--text-primary); margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+/* Mode B Tabs */
+.workshop-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.workshop-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  padding: 10px 15px;
+  margin-bottom: -1px;
+  cursor: pointer;
+  border-radius: 8px 8px 0 0;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.workshop-tab:hover { color: var(--text-primary); background: var(--bg-hover); }
+.workshop-tab.active {
+  color: var(--brand);
+  background: var(--bg-surface);
+  border-color: var(--border) var(--border) var(--brand);
+  border-bottom-width: 2.5px;
+  font-weight: 700;
+}
+
+/* Plan 1 Dual-Path Action Strip & Incremental Report Card */
+.dual-path-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.path-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.path-card.path-plan1 { border-left: 3.5px solid var(--brand); }
+.path-card.path-plan2 { border-left: 3.5px solid var(--emerald); }
+
+.reeval-report-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--brand-border);
+  border-left: 4px solid var(--brand);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Plan 2 All-in-One 3-Step Ready Banner */
+.three-step-banner {
+  background: var(--emerald-bg);
+  border: 1px solid var(--emerald-border);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  margin-bottom: 18px;
+}
+.three-step-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.three-step-cell {
+  background: var(--bg-surface);
+  border: 1px solid var(--emerald-border);
+  border-radius: var(--radius-sm);
+  padding: 11px 13px;
+}
+
 /* Responsive */
 @media (max-width: 1240px) {
   .stepper-ribbon, .kpi-grid, .lane-grid { grid-template-columns: repeat(2, 1fr); }
   .os-matrix { grid-template-columns: repeat(3, 1fr); }
   .grid-2-1 { grid-template-columns: 1fr; }
+  .intel-metrics { grid-template-columns: repeat(2, 1fr); }
+  .three-step-grid { grid-template-columns: 1fr; }
   .safety-pill { display: none; }
 }
 
 @media (max-width: 900px) {
   .sidebar { width: 200px; }
   .brand-sub { display: none; }
-  .os-matrix, .grid-2 { grid-template-columns: 1fr; }
+  .os-matrix, .grid-2, .dual-path-bar { grid-template-columns: 1fr; }
 }

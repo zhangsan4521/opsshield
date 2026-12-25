@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS hosts (
     kernel_version TEXT DEFAULT '',
     status TEXT NOT NULL DEFAULT 'online',
     last_scan_at TEXT DEFAULT '',
+    sbom_collected_at TEXT DEFAULT '',
     installed_components_json TEXT NOT NULL DEFAULT '[]',
     runtime_maps_json TEXT NOT NULL DEFAULT '[]',
     notes TEXT DEFAULT '',
@@ -169,6 +170,11 @@ CREATE TABLE IF NOT EXISTS findings (
     os_family TEXT NOT NULL,
     arch TEXT NOT NULL,
     pkg_manager TEXT NOT NULL,
+    kev_exploited INTEGER NOT NULL DEFAULT 0,
+    is_newly_discovered INTEGER NOT NULL DEFAULT 0,
+    discovered_via TEXT NOT NULL DEFAULT 'live_scan',
+    catalog_version TEXT NOT NULL DEFAULT '',
+    references_json TEXT NOT NULL DEFAULT '[]',
     detected_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(host_id) REFERENCES hosts(id) ON DELETE CASCADE
@@ -181,6 +187,7 @@ CREATE TABLE IF NOT EXISTS package_bundles (
     file_path TEXT NOT NULL,
     sha256 TEXT NOT NULL,
     source_mode TEXT NOT NULL DEFAULT 'online_auto',
+    bundle_type TEXT NOT NULL DEFAULT 'patch_only',
     total_items INTEGER NOT NULL DEFAULT 0,
     matched_findings_count INTEGER NOT NULL DEFAULT 0,
     manifest_json TEXT NOT NULL DEFAULT '{}',
@@ -420,11 +427,25 @@ def add_audit_log(
         )
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
 def init_db(seed: bool = True) -> None:
-    """Initialize SQLite schema and pre-seed the 5 multi-arch hosts if empty."""
+    """Initialize SQLite schema, safely migrate new columns, and pre-seed the 5 multi-arch hosts if empty."""
     get_data_dir()
     with get_conn() as conn:
         conn.executescript(SCHEMA_SQL)
+        # Idempotent migrations for existing opsshield.db instances
+        _ensure_column(conn, "hosts", "sbom_collected_at", "TEXT DEFAULT ''")
+        _ensure_column(conn, "findings", "kev_exploited", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "findings", "is_newly_discovered", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "findings", "discovered_via", "TEXT NOT NULL DEFAULT 'live_scan'")
+        _ensure_column(conn, "findings", "catalog_version", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "findings", "references_json", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "package_bundles", "bundle_type", "TEXT NOT NULL DEFAULT 'patch_only'")
         if seed:
             count = conn.execute("SELECT COUNT(*) FROM hosts").fetchone()[0]
             if count == 0:

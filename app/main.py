@@ -14,22 +14,40 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__
 from app.database import add_audit_log, get_conn, init_db, now_iso, redact_dict, serialize_host
 from app.schemas import (
+    BuildAllInOneRequest,
     BuildBundleRequest,
     HostCreate,
     HostUpdate,
+    IntelSyncRequest,
     ManifestExportRequest,
     PatchPlanRequest,
+    ReevaluateRequest,
     ResolvePackageItem,
     RollbackRequest,
+    SbomCollideRequest,
+    SbomExportRequest,
     ScanRequest,
 )
 from app.services.downloader import (
+    build_all_in_one_bundle,
     build_offline_bundle,
     import_uploaded_artifact,
     match_bundle_to_findings,
     resolve_best_package,
 )
-from app.services.manifest import generate_requirement_manifest, validate_manifest
+from app.services.intel_sync import (
+    export_vulndb_package,
+    get_intel_status,
+    sync_public_intel,
+    verify_and_merge_vulndb_package,
+)
+from app.services.manifest import (
+    collide_sbom_with_catalog,
+    export_sbom_snapshot,
+    generate_requirement_manifest,
+    validate_manifest,
+    validate_sbom_snapshot,
+)
 from app.services.patcher import (
     SecurityPolicyError,
     execute_patch_orchestration,
@@ -38,6 +56,7 @@ from app.services.patcher import (
 )
 from app.services.scanner import (
     load_vuln_catalog,
+    reevaluate_stored_hosts,
     run_vulnerability_scan,
     save_custom_catalog,
     test_host_connection,
@@ -118,8 +137,11 @@ def api_dashboard():
     medium_cnt = sum(1 for f in open_vulns if f["severity"] == "medium")
     backport_cnt = sum(1 for f in findings if f["finding_type"] == "backport_fixed")
     stale_mem_cnt = sum(1 for f in open_vulns if f["finding_type"] == "stale_memory_so")
+    kev_open_cnt = sum(1 for f in open_vulns if f.get("kev_exploited"))
+    newly_disc_cnt = sum(1 for f in open_vulns if f.get("is_newly_discovered"))
     patched_cnt = sum(1 for f in findings if f["status"] == "patched")
     pending_reboot_cnt = sum(1 for f in findings if f["status"] == "pending_reboot")
+    intel_status = get_intel_status()
 
     actionable = [f for f in findings if f["finding_type"] != "backport_fixed"]
     l1_l2_cnt = sum(1 for f in actionable if f["patch_level"] in ("L1", "L2"))
@@ -166,6 +188,8 @@ def api_dashboard():
             "medium": medium_cnt,
             "backport_safe": backport_cnt,
             "stale_memory_so": stale_mem_cnt,
+            "kev_open_count": kev_open_cnt,
+            "newly_discovered_count": newly_disc_cnt,
             "smooth_repair_rate": smooth_rate,
             "l1_l2_count": l1_l2_cnt,
             "actionable_total": len(actionable),
@@ -187,6 +211,7 @@ def api_dashboard():
         "top_findings": open_vulns[:8],
         "recent_audits": audits,
         "last_scan_at": last_scan["finished_at"] if last_scan else "",
+        "intel": intel_status,
     }
 
 
@@ -410,6 +435,9 @@ def api_list_findings(
     for r in rows:
         d = dict(r)
         d["memory_pids"] = json.loads(d.pop("memory_pids_json", "[]") or "[]")
+        d["references"] = json.loads(d.pop("references_json", "[]") or "[]")
+        d["kev_exploited"] = bool(d.get("kev_exploited"))
+        d["is_newly_discovered"] = bool(d.get("is_newly_discovered"))
         items.append(d)
     return {"findings": items, "total": len(items)}
 
@@ -436,10 +464,161 @@ async def api_import_catalog(file: UploadFile = File(...)):
     raw = await file.read()
     try:
         data = json.loads(raw.decode("utf-8"))
-        saved = save_custom_catalog(data)
-        return {"ok": True, "catalog_version": saved.get("catalog_version", "custom"), "advisories_count": len(saved["advisories"])}
+        merged = verify_and_merge_vulndb_package(data, source_label="catalog_import")
+        reeval = reevaluate_stored_hosts(discovered_via="vulndb_import")
+        return {
+            "ok": True,
+            "catalog_version": merged["new_version"],
+            "previous_version": merged["previous_version"],
+            "advisories_count": merged["total_rules"],
+            "added_count": merged["added_count"],
+            "updated_count": merged["updated_count"],
+            "kev_count": merged["kev_count"],
+            "sha256_verified": merged["sha256_verified"],
+            "reeval_report": reeval,
+        }
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"导入漏洞库失败: {exc}")
+
+
+# ---------------------------------------------------------------------------
+# 3.5 Public CVE Intel Sync, Plan 1 Offline VulnDB & Plan 2 SBOM Snapshot
+# ---------------------------------------------------------------------------
+@app.get("/api/intel/status")
+def api_intel_status():
+    return get_intel_status()
+
+
+@app.post("/api/intel/sync")
+def api_intel_sync(payload: Optional[IntelSyncRequest] = None):
+    max_per = payload.max_per_component if payload else 4
+    return sync_public_intel(max_per_component=max_per)
+
+
+@app.get("/api/intel/vulndb/export")
+def api_export_vulndb():
+    pkg = export_vulndb_package()
+    content = json.dumps(pkg, ensure_ascii=False, indent=2).encode("utf-8")
+    return Response(
+        content=content,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{pkg["filename"]}"'},
+    )
+
+
+@app.post("/api/intel/vulndb/import")
+async def api_import_vulndb_and_reeval(file: UploadFile = File(...)):
+    """Plan 1 closed loop: verify SHA256 -> merge offline vulndb -> instant in-memory re-eval without SSH/WinRM."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="上传的离线漏洞库文件为空")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        merged = verify_and_merge_vulndb_package(data, source_label="offline_vulndb_upload")
+        reeval = reevaluate_stored_hosts(discovered_via="vulndb_import")
+        return {
+            "ok": True,
+            "sha256_verified": merged["sha256_verified"],
+            "sha256": merged["sha256"],
+            "previous_version": merged["previous_version"],
+            "new_version": merged["new_version"],
+            "added_count": merged["added_count"],
+            "updated_count": merged["updated_count"],
+            "total_rules": merged["total_rules"],
+            "kev_count": merged["kev_count"],
+            "sample_new_cves": merged["sample_new_cves"],
+            "reeval_report": reeval,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"导入离线漏洞库失败: {exc}")
+
+
+@app.post("/api/scan/reevaluate")
+def api_scan_reevaluate(payload: Optional[ReevaluateRequest] = None):
+    host_ids = payload.host_ids if payload else None
+    return reevaluate_stored_hosts(host_ids=host_ids, discovered_via="manual_reeval")
+
+
+@app.post("/api/sbom/export")
+def api_export_sbom(payload: Optional[SbomExportRequest] = None):
+    host_ids = payload.host_ids if payload else None
+    return export_sbom_snapshot(host_ids=host_ids)
+
+
+@app.get("/api/sbom/download")
+def api_download_sbom():
+    snap = export_sbom_snapshot()
+    content = json.dumps(snap, ensure_ascii=False, indent=2).encode("utf-8")
+    return Response(
+        content=content,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{snap["filename"]}"'},
+    )
+
+
+@app.post("/api/sbom/parse")
+async def api_parse_sbom(file: UploadFile = File(...)):
+    raw = await file.read()
+    try:
+        return validate_sbom_snapshot(json.loads(raw.decode("utf-8")))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"解析服务器软件版本快照 (SBOM) 失败: {exc}")
+
+
+@app.post("/api/workshop/collide-sbom")
+def api_workshop_collide_sbom(payload: SbomCollideRequest):
+    sync_res = None
+    if payload.sync_public_first:
+        sync_res = sync_public_intel(max_per_component=payload.max_per_component)
+
+    sbom = payload.sbom
+    if not sbom and payload.use_current_hosts:
+        sbom = export_sbom_snapshot()
+    if not sbom:
+        raise HTTPException(status_code=400, detail="请上传 SBOM 快照文件或勾选载入当前主机快照")
+
+    try:
+        collision = collide_sbom_with_catalog(sbom)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    return {
+        "sync_result": sync_res,
+        "sbom_summary": sbom.get("summary") or {"total_hosts": len(sbom.get("hosts", []))},
+        "collision": collision,
+    }
+
+
+@app.post("/api/workshop/build-allinone")
+def api_workshop_build_allinone(payload: BuildAllInOneRequest):
+    sbom = payload.sbom
+    if not sbom and payload.use_current_hosts:
+        sbom = export_sbom_snapshot()
+    if not sbom:
+        raise HTTPException(status_code=400, detail="请先导入内网 SBOM 快照或载入当前主机快照")
+    try:
+        return build_all_in_one_bundle(
+            sbom_snapshot=sbom,
+            bundle_name=payload.bundle_name,
+            sync_public_first=payload.sync_public_first,
+            verify_online=payload.verify_online,
+            deliver_to_offline_repo=payload.deliver_to_offline_repo,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/workshop/download/{filename}")
+def api_workshop_download_file(filename: str):
+    from app.database import get_data_dir
+
+    safe_name = Path(filename).name
+    if safe_name != filename or not safe_name.endswith(".zip"):
+        raise HTTPException(status_code=400, detail="非法文件名")
+    fpath = get_data_dir() / "packages" / safe_name
+    if not fpath.exists():
+        raise HTTPException(status_code=404, detail="离线包文件不存在")
+    return FileResponse(path=str(fpath), filename=safe_name, media_type="application/zip")
 
 
 @app.post("/api/manifest/export")

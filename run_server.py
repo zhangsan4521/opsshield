@@ -49,7 +49,7 @@ def run_self_test() -> int:
         assert "aarch64" in archs and "x86_64" in archs, f"Missing multi-arch hosts: {archs}"
         pms = {h["os_family"]: h["pkg_manager"] for h in hosts}
         assert pms["kylin-server"] == "rpm" and pms["kylin-desktop"] == "deb", f"Kylin RPM/DEB mismatch: {pms}"
-        print("[PASS] 1/7 SQLite 初始化与 5 台多架构代表性主机（麒麟 RPM/DEB、Ubuntu、CentOS、Windows）验证通过")
+        print("[PASS] 1/9 SQLite 初始化与 5 台多架构代表性主机（麒麟 RPM/DEB、Ubuntu、CentOS、Windows）验证通过")
 
         # 2. Verify read-only local scan + full 5-host scan (backport anti-FP + stale memory .so)
         local_fp = collect_local_host_fingerprint()
@@ -59,7 +59,7 @@ def run_self_test() -> int:
         assert scan_res["backport_safe"] >= 1, "Backport anti-false-positive not detected!"
         assert scan_res["stale_memory_so"] >= 1, "Stale memory libssl.so not detected!"
         print(
-            f"[PASS] 2/7 漏洞扫描引擎验证通过（待修 {scan_res['open_vulns']} 项 · Backport 免升 {scan_res['backport_safe']} 项 · 内存旧库 {scan_res['stale_memory_so']} 项）"
+            f"[PASS] 2/9 漏洞扫描引擎验证通过（待修 {scan_res['open_vulns']} 项 · Backport 免升 {scan_res['backport_safe']} 项 · 内存旧库 {scan_res['stale_memory_so']} 项）"
         )
 
         # 3. Export redacted manifest JSON
@@ -68,7 +68,7 @@ def run_self_test() -> int:
         assert "SEED_MOCK_" not in manifest_str, "Sensitive credential leaked into manifest!"
         assert manifest["summary"]["deduplicated_package_groups"] >= 5
         print(
-            f"[PASS] 3/7 脱敏需求清单导出通过（去重包组 {manifest['summary']['deduplicated_package_groups']} 组 · 0 敏感信息泄漏）"
+            f"[PASS] 3/9 脱敏需求清单导出通过（去重包组 {manifest['summary']['deduplicated_package_groups']} 组 · 0 敏感信息泄漏）"
         )
 
         # 4. Resolve & build offline .zip bundle -> re-import & SHA256 verify
@@ -89,7 +89,7 @@ def run_self_test() -> int:
         assert imported["status"] == "verified"
         assert imported["matched_findings_count"] >= 5
         print(
-            f"[PASS] 4/7 离线升级包构建与上传 SHA256 验签配对通过（含 {imported['total_items']} 个组件包，匹配 {imported['matched_findings_count']} 项漏洞）"
+            f"[PASS] 4/9 离线升级包构建与上传 SHA256 验签配对通过（含 {imported['total_items']} 个组件包，匹配 {imported['matched_findings_count']} 项漏洞）"
         )
 
         # 5. Dry-Run across all open findings & verify HARD NO-REBOOT LOCK
@@ -105,7 +105,7 @@ def run_self_test() -> int:
                 assert not pat.search(code_text), f"Forbidden reboot command found: {pat.pattern}"
             if sc["os_family"] == "windows" and sc["patch_level"] == "L4":
                 assert "/quiet /norestart" in sc["exec_script"], "Windows MSU missing /quiet /norestart!"
-        print(f"[PASS] 5/7 L1–L4 Dry-Run 预演与安全硬锁核验通过（{len(dry['generated_scripts'])} 份脚本均 0 自动重启指令）")
+        print(f"[PASS] 5/9 L1–L4 Dry-Run 预演与安全硬锁核验通过（{len(dry['generated_scripts'])} 份脚本均 0 自动重启指令）")
 
         # 6. Canary hot-patching + Batch L4 staging + Probe failure auto-rollback + Manual one-click rollback
         canary = execute_patch_orchestration(finding_ids=open_ids, mode="canary", bundle_id=imported["id"])
@@ -125,15 +125,107 @@ def run_self_test() -> int:
         snap_id = canary["snapshots"][0]["id"]
         rb = rollback_snapshot(snap_id, reason="自检验证一键回滚")
         assert rb["status"] == "rolled_back"
-        print("[PASS] 6/7 灰度热修复、探针异常自动回滚、一键人工回滚闭环验证通过")
+        print("[PASS] 6/9 灰度热修复、探针异常自动回滚、一键人工回滚闭环验证通过")
 
         # 7. Acceptance report generation (HTML / MD / JSON)
         for fmt in ("html", "md", "json"):
             body, _, fname = generate_acceptance_report(fmt=fmt)
             assert len(body) > 100 and fname.endswith(f".{fmt}")
-        print("[PASS] 7/7 HTML / Markdown / JSON 漏洞热修复与业务连续性验收报告生成通过")
+        print("[PASS] 7/9 HTML / Markdown / JSON 漏洞热修复与业务连续性验收报告生成通过")
+
+        # 8. Plan 1 closed loop: Offline vulndb package (simulated 0day) -> SHA256 verify -> instant offline re-eval (NEW)
+        from app.services.intel_sync import compute_advisories_sha256, export_vulndb_package, verify_and_merge_vulndb_package
+        from app.services.scanner import reevaluate_stored_hosts
+
+        vulndb_pkg = export_vulndb_package()
+        sim_0day_p1 = {
+            "cve_id": "CVE-2026-99001",
+            "component": "nginx",
+            "cvss": 9.6,
+            "severity": "critical",
+            "title": "模拟 0day: Nginx HTTP/3 远程代码执行漏洞 (方案一自检)",
+            "affected_below": "1.26.9",
+            "fixed_version": "1.26.9",
+            "backport_fixed": {},
+            "default_patch_level": "L1",
+            "cluster_patch_level": "L1",
+            "os_families": ["kylin-server", "ubuntu", "centos"],
+            "kev_exploited": True,
+            "source": "SelfTest-Plan1-0day",
+            "match_mode": "version",
+        }
+        vulndb_pkg["catalog_version"] = "v2026.12.26-selftest-p1"
+        vulndb_pkg["advisories"].append(sim_0day_p1)
+        vulndb_pkg["sha256"] = compute_advisories_sha256(vulndb_pkg["advisories"])
+        merged = verify_and_merge_vulndb_package(vulndb_pkg, source_label="selftest_plan1")
+        assert merged["sha256_verified"] is True and merged["added_count"] >= 1
+        reeval = reevaluate_stored_hosts(discovered_via="vulndb_import")
+        new_cves = [f["cve_id"] for f in reeval["newly_discovered_findings"]]
+        assert "CVE-2026-99001" in new_cves, f"Plan 1 0day not detected: {new_cves}"
+        print(
+            f"[PASS] 8/9 方案一闭环验证通过（SHA256 验签 + {reeval['elapsed_ms']}ms 免连机重算检出 NEW 0day CVE-2026-99001）"
+        )
+
+        # 9. Plan 2 closed loop: Sanitized SBOM -> external collision -> all_in_one zip -> single upload 3-step ready
+        from app.services.intel_sync import runtime_catalog_path
+        from app.services.manifest import export_sbom_snapshot
+        from app.services.downloader import build_all_in_one_bundle
+
+        sbom = export_sbom_snapshot()
+        sbom_str = json.dumps(sbom, ensure_ascii=False).lower()
+        for forbidden_kw in ("password", "secret", "token", "private_key", "credential", "seed_mock"):
+            assert forbidden_kw not in sbom_str, f"Sensitive field leaked in SBOM: {forbidden_kw}"
+
+        # Inject a second simulated 0day on external machine & build all_in_one zip
+        vulndb_p2 = export_vulndb_package()
+        sim_0day_p2 = {
+            "cve_id": "CVE-2026-99002",
+            "component": "redis",
+            "cvss": 9.3,
+            "severity": "critical",
+            "title": "模拟 0day: Redis RESP3 协议堆溢出漏洞 (方案二自检)",
+            "affected_below": "7.0.19",
+            "fixed_version": "7.0.19",
+            "backport_fixed": {},
+            "default_patch_level": "L3",
+            "cluster_patch_level": "L2",
+            "os_families": ["kylin-server", "ubuntu", "centos", "windows"],
+            "kev_exploited": True,
+            "source": "SelfTest-Plan2-0day",
+            "match_mode": "version",
+        }
+        vulndb_p2["catalog_version"] = "v2026.12.26-selftest-p2"
+        vulndb_p2["advisories"].append(sim_0day_p2)
+        vulndb_p2["sha256"] = compute_advisories_sha256(vulndb_p2["advisories"])
+        verify_and_merge_vulndb_package(vulndb_p2, source_label="selftest_plan2_ext")
+
+        aio_built = build_all_in_one_bundle(
+            sbom_snapshot=sbom,
+            bundle_name="SelfTest_AllInOne",
+            sync_public_first=False,
+            verify_online=False,
+            deliver_to_offline_repo=False,
+        )
+        aio_bytes = Path(aio_built["file_path"]).read_bytes()
+
+        # Simulate air-gapped intranet with clean/seed catalog before uploading the all_in_one zip
+        if runtime_catalog_path().exists():
+            runtime_catalog_path().unlink()
+        run_vulnerability_scan()
+
+        aio_imported = import_uploaded_artifact(aio_built["filename"], aio_bytes)
+        assert aio_imported["bundle_type"] == "all_in_one"
+        ts3 = aio_imported["three_step_summary"]
+        assert ts3["step1_catalog_version"] == "v2026.12.26-selftest-p2"
+        assert ts3["step2_newly_discovered_count"] >= 1
+        assert "CVE-2026-99002" in [f["cve_id"] for f in ts3["step2_newly_discovered_findings"]]
+        assert ts3["step3_matched_findings_count"] >= 5
+        print(
+            f"[PASS] 9/9 方案二一趟流闭环验证通过（SBOM 0 敏感泄漏 → 二合一 zip 单次导入自动升库+重算检出 {ts3['step2_newly_discovered_count']} 新洞+配对 {ts3['step3_matched_findings_count']} 项补丁）"
+        )
+
         print("=" * 68)
-        print("  ALL 7 SELF-TEST SUITES PASSED SUCCESSFULLY!")
+        print("  ALL 9 SELF-TEST SUITES PASSED SUCCESSFULLY!")
         print("=" * 68)
         return 0
     finally:
