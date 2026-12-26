@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -24,7 +25,23 @@ SENSITIVE_KEYS = (
     "api_key",
 )
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+
+def get_runtime_base_dir() -> Path:
+    """Return writable runtime base directory (exe folder when PyInstaller-frozen, repo root otherwise)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def get_resource_base_dir() -> Path:
+    """Return read-only bundled resource root (_MEIPASS when PyInstaller-frozen, repo root otherwise)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parent.parent
+
+
+BASE_DIR = get_runtime_base_dir()
 _DATA_DIR = BASE_DIR / "data"
 
 

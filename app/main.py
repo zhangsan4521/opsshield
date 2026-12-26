@@ -12,7 +12,15 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.database import add_audit_log, get_conn, init_db, now_iso, redact_dict, serialize_host
+from app.database import (
+    add_audit_log,
+    get_conn,
+    get_resource_base_dir,
+    init_db,
+    now_iso,
+    redact_dict,
+    serialize_host,
+)
 from app.schemas import (
     BuildAllInOneRequest,
     BuildBundleRequest,
@@ -62,7 +70,7 @@ from app.services.scanner import (
     test_host_connection,
 )
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = get_resource_base_dir() / "app" / "static"
 
 
 @asynccontextmanager

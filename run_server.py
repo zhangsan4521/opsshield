@@ -12,7 +12,8 @@ import time
 import webbrowser
 from pathlib import Path
 
-from app.database import init_db, set_data_dir
+from app import __version__
+from app.database import get_runtime_base_dir, init_db, set_data_dir
 
 
 def run_self_test() -> int:
@@ -21,8 +22,8 @@ def run_self_test() -> int:
     print("  OpsShield · 御盾 全链路离线自检 (--self-test)")
     print("=" * 68)
 
-    # Ensure temporary directory stays under project/D: drive, never C:
-    base_tmp = Path(__file__).resolve().parent / "data" / "_selftest_tmp"
+    # Ensure temporary directory stays under project/runtime dir on D: drive, never C:
+    base_tmp = get_runtime_base_dir() / "data" / "_selftest_tmp"
     base_tmp.mkdir(parents=True, exist_ok=True)
     tmp_dir = Path(tempfile.mkdtemp(prefix="opsshield_st_", dir=str(base_tmp)))
 
@@ -244,6 +245,7 @@ def main() -> None:
     parser.add_argument("--data-dir", default="", help="数据目录路径（默认 ./data）")
     parser.add_argument("--no-browser", action="store_true", help="启动时不自动打开浏览器")
     parser.add_argument("--self-test", action="store_true", help="执行全链路离线自检并退出")
+    parser.add_argument("--version", action="version", version=f"OpsShield v{__version__}")
     args = parser.parse_args()
 
     if args.self_test:
@@ -274,8 +276,10 @@ def main() -> None:
             webbrowser.open(url)
         threading.Thread(target=_open, daemon=True).start()
 
-    print(f"OpsShield · 御盾正在启动: {url}")
-    uvicorn.run("app.main:app", host=args.host, port=args.port, reload=False, log_level="info")
+    from app.main import app as fastapi_app
+
+    print(f"OpsShield · 御盾 v{__version__} 正在启动: {url}")
+    uvicorn.run(fastapi_app, host=args.host, port=args.port, reload=False, log_level="info")
 
 
 if __name__ == "__main__":
