@@ -11,6 +11,8 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from app.paths import get_app_root, get_default_data_dir
+
 TZ_CN = timezone(timedelta(hours=8))
 
 SENSITIVE_KEYS = (
@@ -24,13 +26,18 @@ SENSITIVE_KEYS = (
     "api_key",
 )
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-_DATA_DIR = BASE_DIR / "data"
+BASE_DIR = get_app_root()
+_DATA_DIR: Optional[Path] = None
 
 
 def get_data_dir() -> Path:
-    env_dir = os.environ.get("OPSSHIELD_DATA_DIR")
-    path = Path(env_dir) if env_dir else _DATA_DIR
+    env_dir = os.environ.get("OPSSHIELD_DATA_DIR", "").strip()
+    if env_dir:
+        path = Path(env_dir)
+    elif _DATA_DIR is not None:
+        path = _DATA_DIR
+    else:
+        path = get_default_data_dir()
     path.mkdir(parents=True, exist_ok=True)
     (path / "packages").mkdir(parents=True, exist_ok=True)
     (path / "backups").mkdir(parents=True, exist_ok=True)

@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.database import add_audit_log, get_conn, get_data_dir, now_iso, redact_text, serialize_host
+from app.paths import get_resource_root
 from app.services.intel_sync import load_runtime_catalog, save_runtime_catalog
 
-DEFAULT_CATALOG_PATH = Path(__file__).resolve().parent.parent / "data" / "vuln_catalog.json"
+DEFAULT_CATALOG_PATH = get_resource_root() / "app" / "data" / "vuln_catalog.json"
 
 
 def load_vuln_catalog() -> Dict[str, Any]:

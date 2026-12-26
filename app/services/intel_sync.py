@@ -15,8 +15,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from app.database import TZ_CN, add_audit_log, get_data_dir, now_iso
+from app.paths import get_resource_root
 
-DEFAULT_SEED_CATALOG_PATH = Path(__file__).resolve().parent.parent / "data" / "vuln_catalog.json"
+DEFAULT_SEED_CATALOG_PATH = get_resource_root() / "app" / "data" / "vuln_catalog.json"
 
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
 OSV_VULN_URL = "https://api.osv.dev/v1/vulns/{vuln_id}"

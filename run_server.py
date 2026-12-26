@@ -4,15 +4,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
 from pathlib import Path
+from typing import List, Optional
 
-from app.database import init_db, set_data_dir
+from app.database import get_data_dir, init_db, set_data_dir
+from app.paths import is_frozen
+
+FALLBACK_PORTS: List[int] = [8090, 8890, 8891, 8892, 8893, 8894, 8895, 18090, 18890]
 
 
 def run_self_test() -> int:
@@ -21,8 +30,8 @@ def run_self_test() -> int:
     print("  OpsShield · 御盾 全链路离线自检 (--self-test)")
     print("=" * 68)
 
-    # Ensure temporary directory stays under project/D: drive, never C:
-    base_tmp = Path(__file__).resolve().parent / "data" / "_selftest_tmp"
+    # Ensure temporary directory stays under writable data directory, never read-only _MEIPASS or /opt
+    base_tmp = get_data_dir() / "_selftest_tmp"
     base_tmp.mkdir(parents=True, exist_ok=True)
     tmp_dir = Path(tempfile.mkdtemp(prefix="opsshield_st_", dir=str(base_tmp)))
 
@@ -237,12 +246,90 @@ def run_self_test() -> int:
             pass
 
 
+def _is_opsshield_healthy(host: str, port: int, timeout: float = 0.8) -> bool:
+    url = f"http://{host}:{port}/api/health"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            return data.get("service") == "OpsShield"
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def _can_bind_port(host: str, port: int) -> Optional[OSError]:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind((host, port))
+        return None
+    except OSError as exc:
+        return exc
+
+
+def _find_desktop_browser() -> Optional[str]:
+    """Locate a Chromium-based browser for frameless --app=<url> desktop window mode."""
+    if sys.platform == "win32":
+        candidates = [
+            shutil.which("msedge.exe"),
+            shutil.which("msedge"),
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            shutil.which("chrome.exe"),
+            shutil.which("chrome"),
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            str(Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe"),
+        ]
+    else:
+        candidates = [
+            shutil.which("qaxbrowser-safe-stable"),
+            shutil.which("qaxbrowser-safe"),
+            shutil.which("qaxbrowser"),
+            shutil.which("browser360-cn-stable"),
+            shutil.which("chromium-browser"),
+            shutil.which("chromium"),
+            shutil.which("google-chrome"),
+            shutil.which("microsoft-edge"),
+        ]
+    for cand in candidates:
+        if cand and Path(cand).is_file():
+            return str(cand)
+    return None
+
+
+def _open_desktop_window(url: str) -> None:
+    """Open URL as a standalone Chromium app window when available, otherwise default browser."""
+    browser = _find_desktop_browser()
+    if browser:
+        try:
+            kwargs = {
+                "stdin": subprocess.DEVNULL,
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
+                "close_fds": True,
+            }
+            if sys.platform == "win32":
+                kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
+                    subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+                )
+            else:
+                kwargs["start_new_session"] = True
+            subprocess.Popen([browser, f"--app={url}"], **kwargs)
+            return
+        except OSError:
+            pass
+    webbrowser.open(url)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="OpsShield · 御盾多架构漏洞扫描与离线平滑热修复平台")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1，局域网可传 0.0.0.0）")
-    parser.add_argument("--port", type=int, default=8090, help="监听端口（默认 8090，避让 Windows 7960-8059 保留段）")
-    parser.add_argument("--data-dir", default="", help="数据目录路径（默认 ./data）")
-    parser.add_argument("--no-browser", action="store_true", help="启动时不自动打开浏览器")
+    parser.add_argument("--port", type=int, default=None, help="监听端口（默认自动选择 8090 或备选空闲端口，避让 Windows 保留段）")
+    parser.add_argument("--data-dir", default="", help="数据目录路径（默认自动使用可写 data 目录）")
+    parser.add_argument("--no-browser", action="store_true", help="启动时不自动打开浏览器/桌面窗口")
+    parser.add_argument("--desktop", action="store_true", help="桌面应用模式（单实例复用 + 优先无地址栏 App 窗口打开）")
     parser.add_argument("--self-test", action="store_true", help="执行全链路离线自检并退出")
     args = parser.parse_args()
 
@@ -252,30 +339,66 @@ def main() -> None:
     if args.data_dir:
         set_data_dir(args.data_dir)
 
-    import socket
-    import uvicorn
-
-    # Pre-check port bindability to give an actionable diagnostic if Windows Hyper-V/WinNAT excludes the port
+    desktop_mode = bool(args.desktop or (is_frozen() and not args.no_browser))
+    explicit_port = args.port is not None
     probe_host = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.bind((args.host, args.port))
-    except OSError as exc:
-        print(f"[ERROR] 端口 {args.host}:{args.port} 无法监听 ({exc})。")
+
+    if desktop_mode:
+        check_ports = [args.port] if explicit_port else FALLBACK_PORTS
+        for cp in check_ports:
+            if _is_opsshield_healthy(probe_host, cp, timeout=0.6):
+                existing_url = f"http://{probe_host}:{cp}"
+                print(f"[INFO] 检测到 OpsShield 已在运行: {existing_url}，正在打开桌面窗口...")
+                if not args.no_browser:
+                    _open_desktop_window(existing_url)
+                sys.exit(0)
+
+    selected_port: Optional[int] = None
+    last_exc: Optional[OSError] = None
+    if explicit_port:
+        last_exc = _can_bind_port(args.host, args.port)
+        if last_exc is None:
+            selected_port = args.port
+    else:
+        for candidate in FALLBACK_PORTS:
+            err = _can_bind_port(args.host, candidate)
+            if err is None:
+                selected_port = candidate
+                break
+            last_exc = err
+
+    if selected_port is None:
+        target_port_desc = args.port if explicit_port else str(FALLBACK_PORTS)
+        print(f"[ERROR] 端口 {args.host}:{target_port_desc} 无法监听 ({last_exc})。")
         print("        若为 Windows WinError 10013，请运行 `netsh interface ipv4 show excludedportrange protocol=tcp` 检查 Hyper-V/WinNAT 保留段，")
-        print("        并改用空闲端口启动，例如：.\\.venv\\Scripts\\python.exe run_server.py --host 0.0.0.0 --port 8890")
+        print("        并改用空闲端口启动，例如：run_server.py --host 0.0.0.0 --port 8890")
         sys.exit(1)
 
-    url = f"http://{probe_host}:{args.port}"
+    url = f"http://{probe_host}:{selected_port}"
     if not args.no_browser:
-        def _open():
-            time.sleep(1.2)
-            webbrowser.open(url)
-        threading.Thread(target=_open, daemon=True).start()
+        def _open_when_ready() -> None:
+            deadline = time.time() + 12.0
+            while time.time() < deadline:
+                if _is_opsshield_healthy(probe_host, selected_port, timeout=0.5):
+                    break
+                time.sleep(0.25)
+            if desktop_mode:
+                _open_desktop_window(url)
+            else:
+                webbrowser.open(url)
+
+        threading.Thread(target=_open_when_ready, daemon=True).start()
 
     print(f"OpsShield · 御盾正在启动: {url}")
-    uvicorn.run("app.main:app", host=args.host, port=args.port, reload=False, log_level="info")
+    print(f"数据目录: {get_data_dir()}")
+    if desktop_mode:
+        print("提示：关闭本窗口或按 Ctrl+C 可停止本地后台服务。")
+
+    import uvicorn
+    from app.main import app as fastapi_app
+
+    use_colors = bool(sys.stdout and getattr(sys.stdout, "isatty", lambda: False)())
+    uvicorn.run(fastapi_app, host=args.host, port=selected_port, reload=False, log_level="info", use_colors=use_colors)
 
 
 if __name__ == "__main__":
