@@ -320,63 +320,60 @@ window.OpsShield = window.OpsShield || {};
 
     el.innerHTML = `
       <div class="view-header">
-        <div>
-          <h1 class="view-title">联网权威漏洞同步与智能批量备包工坊</h1>
-          <p class="view-desc">实时对接 OSV.dev + CISA KEV 同步最新 CVE 情报；支持方案一导出离线漏洞库，以及方案二导入内网 SBOM 一趟流构建【漏洞库 + 补丁包】二合一总包。</p>
+        <div class="view-header-copy">
+          <h1 class="view-title">联网备包与漏洞情报工坊</h1>
+          <p class="view-desc">同步 OSV.dev 与 CISA KEV 权威漏洞源；导出离线漏洞库，或基于脱敏 SBOM 一趟流构建二合一总包。</p>
+        </div>
+        <div class="view-actions">
+          <a class="btn" href="/api/intel/vulndb/export">下载离线漏洞库（方案一）</a>
+          <button class="btn btn-primary" id="btnLiveIntelSync">同步最新公网 CVE</button>
         </div>
       </div>
 
-      <!-- Public CVE Intelligence Sync Console -->
+      <!-- Public CVE Intelligence Sync Console (Unified Metric Strip) -->
       <section class="intel-console">
         <div class="intel-console-top">
-          <div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <h2 class="panel-title" style="font-size:15.5px;">公网权威漏洞情报同步台</h2>
-              <span class="pill pill-blue">OSV.dev API</span>
-              <span class="pill pill-kev">CISA KEV 在野利用源</span>
-            </div>
-            <div class="text-xs text-muted" style="margin-top:3px;">
-              实时拉取 Nginx / Redis / OpenSSH / OpenSSL / PostgreSQL / MySQL / Tomcat / Docker / Python / glibc / Linux Kernel 最新 CVE 与在野利用情报，与出厂种子库增量去重合并。
-            </div>
+          <div class="intel-console-title">
+            <span class="dot-live"></span>
+            <h2 class="panel-title">公网权威漏洞情报库</h2>
+            <span class="pill pill-blue">OSV.dev</span>
+            <span class="pill pill-kev">CISA KEV</span>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-primary" id="btnLiveIntelSync">立即联网拉取最新 CVE</button>
-            <a class="btn" href="/api/intel/vulndb/export">下载离线漏洞库包（方案一）</a>
-          </div>
+          <span class="text-xs text-muted">覆盖 Nginx / Redis / OpenSSH / OpenSSL / PostgreSQL / MySQL / Tomcat / Docker / Python / glibc / Kernel</span>
         </div>
 
         <div class="intel-metrics">
           <div class="intel-metric-box">
-            <div class="intel-metric-label">当前运行时漏洞库版本</div>
-            <div class="intel-metric-val mono" style="font-size:13.5px;">${esc(intel.catalog_version)}</div>
+            <div class="intel-metric-label">运行时版本</div>
+            <div class="intel-metric-val mono">${esc(intel.catalog_version)}</div>
           </div>
           <div class="intel-metric-box">
-            <div class="intel-metric-label">有效规则总数</div>
-            <div class="intel-metric-val">${intel.total_rules} 条 <span class="text-xs text-muted">OSV ${osvStat.fetched_details || 0}</span></div>
+            <div class="intel-metric-label">有效规则</div>
+            <div class="intel-metric-val">${intel.total_rules} <span class="text-xs text-muted fw-400">OSV ${osvStat.fetched_details || 0}</span></div>
           </div>
           <div class="intel-metric-box">
-            <div class="intel-metric-label">CISA KEV 在野利用标记</div>
-            <div class="intel-metric-val" style="color:var(--crimson);">${intel.kev_count} 条 <span class="text-xs text-muted">源库 ${kevStat.feed_total || 0}</span></div>
+            <div class="intel-metric-label">CISA KEV 在野利用</div>
+            <div class="intel-metric-val" style="color:var(--crimson);">${intel.kev_count} <span class="text-xs text-muted fw-400">源库 ${kevStat.feed_total || 0}</span></div>
           </div>
           <div class="intel-metric-box">
-            <div class="intel-metric-label">最近同步时间 / SHA256</div>
-            <div class="intel-metric-val mono" style="font-size:12px;">${esc((intel.updated_at || "").slice(0, 16))}</div>
+            <div class="intel-metric-label">最近同步</div>
+            <div class="intel-metric-val mono">${esc((intel.updated_at || "").slice(0, 16))}</div>
           </div>
         </div>
         ${syncBannerHtml}
       </section>
 
-      <!-- Three Clear Tabs (Tab 1 Highlighted Default) -->
+      <!-- Three Concise Single-Line Segmented Tabs -->
       <div class="workshop-tabs" role="tablist">
-        <button class="workshop-tab ${ns.workshopTab === "plan2" ? "active" : ""}" data-wtab="plan2">
-          <span class="pill pill-safe">主推</span>
-          <span>方案二 · 导入内网 SBOM 快照一趟流（查新洞 + 漏洞库与补丁二合一打包）</span>
+        <button class="workshop-tab ${ns.workshopTab === "plan2" ? "active" : ""}" data-wtab="plan2" role="tab" aria-selected="${ns.workshopTab === "plan2"}">
+          <span class="pill pill-safe">推荐</span>
+          <span>方案二 · SBOM 一趟流（二合一总包）</span>
         </button>
-        <button class="workshop-tab ${ns.workshopTab === "plan1" ? "active" : ""}" data-wtab="plan1">
-          <span>方案一配套 · 导入缺失补丁需求清单备包</span>
+        <button class="workshop-tab ${ns.workshopTab === "plan1" ? "active" : ""}" data-wtab="plan1" role="tab" aria-selected="${ns.workshopTab === "plan1"}">
+          <span>方案一 · 需求清单备包</span>
         </button>
-        <button class="workshop-tab ${ns.workshopTab === "manual" ? "active" : ""}" data-wtab="manual">
-          <span>手动按系统 + 架构 + 组件检索备包</span>
+        <button class="workshop-tab ${ns.workshopTab === "manual" ? "active" : ""}" data-wtab="manual" role="tab" aria-selected="${ns.workshopTab === "manual"}">
+          <span>手动选型备包</span>
         </button>
       </div>
 
@@ -410,7 +407,7 @@ window.OpsShield = window.OpsShield || {};
       } catch (e) {
         ns.toast(e.message, "error");
         btn.disabled = false;
-        btn.textContent = "立即联网拉取最新 CVE";
+        btn.textContent = "同步最新公网 CVE";
       }
     };
 
@@ -670,15 +667,15 @@ window.OpsShield = window.OpsShield || {};
 
     el.innerHTML = `
       <div class="view-header">
-        <div>
-          <h1 class="view-title">离线升级编排与平滑热修复流水线</h1>
-          <p class="view-desc">支持单次上传方案二《二合一总包 .zip》（自动完成升库 + 免连机重算 + 补丁验签配对）或标准离线包；按 L1–L4 自动编排热切与一键回滚。</p>
+        <div class="view-header-copy">
+          <h1 class="view-title">离线平滑热修复</h1>
+          <p class="view-desc">单次导入二合一总包自动升库、重算与配对，按 L1–L4 策略干跑预演、灰度热切与一键回滚。</p>
         </div>
         <div class="view-actions">
-          <button class="btn" id="btnDryRun">干跑预演 (Dry-Run)</button>
-          <button class="btn btn-amber-outline" id="btnSimProbeFail" title="演示业务探针异常时如何秒级自动回滚保护业务">模拟探针失败自动回滚</button>
-          <button class="btn btn-emerald" id="btnRunCanary">单机灰度执行 (Canary)</button>
-          <button class="btn btn-primary" id="btnRunBatch">全量批次热修复</button>
+          <button class="btn" id="btnDryRun">干跑预演</button>
+          <button class="btn" id="btnSimProbeFail" title="演示业务探针异常时如何秒级自动回滚保护业务">探针失败演练</button>
+          <button class="btn btn-emerald" id="btnRunCanary">单机灰度</button>
+          <button class="btn btn-primary" id="btnRunBatch">全量热修复</button>
         </div>
       </div>
 
@@ -1072,7 +1069,7 @@ window.OpsShield = window.OpsShield || {};
 
     el.innerHTML = `
       <div class="view-header">
-        <div>
+        <div class="view-header-copy">
           <h1 class="view-title">回滚快照与审计报告中心</h1>
           <p class="view-desc">完整留存每次热修复前后版本快照与健康探针记录，支持秒级一键回滚及多格式合规验收报告导出。</p>
         </div>

@@ -15,163 +15,259 @@ window.OpsShield = window.OpsShield || {};
 
     ns.updateSidebarBadges(k, data.last_scan_at);
 
+    const shortOsName = (label) =>
+      String(label || "")
+        .replace("银河麒麟服务器", "麒麟服务器")
+        .replace("银河麒麟桌面", "麒麟桌面");
+
+    // Populate CVE inspector lookup cache
+    (data.top_findings || []).forEach((f) => {
+      ns.findingsById[f.id] = f;
+    });
+
+    // Compute telemetry proportions
+    const totalHostsSafe = Math.max(1, k.total_hosts);
+    const armPct = Math.round((k.arm64_hosts / totalHostsSafe) * 100);
+    const x86Pct = Math.max(0, 100 - armPct);
+
+    const threatTotal = Math.max(1, k.critical + k.high + (k.medium || 0) + k.backport_safe);
+    const critPct = Math.round((k.critical / threatTotal) * 100);
+    const highPct = Math.round((k.high / threatTotal) * 100);
+    const medPct = Math.round(((k.medium || 0) / threatTotal) * 100);
+    const bpPct = Math.max(0, 100 - critPct - highPct - medPct);
+
+    const ringRadius = 23;
+    const ringCirc = 2 * Math.PI * ringRadius;
+    const ringOffset = ringCirc * (1 - Math.max(0, Math.min(100, Number(k.smooth_repair_rate || 0))) / 100);
+
+    const bundleBarPct = k.bundles_ready > 0 ? Math.min(100, Math.max(20, k.bundles_ready * 28)) : 5;
+    const snapBarPct = k.snapshots_total > 0 ? Math.min(100, Math.max(20, k.snapshots_total * 20)) : 5;
+    const maxOsVulns = Math.max(1, ...data.os_matrix.map((o) => o.open_vulns || 0));
+    const catVer = (data.intel && data.intel.catalog_version) || "基线";
+
     el.innerHTML = `
       <div class="view-header">
-        <div>
+        <div class="view-header-copy">
           <h1 class="view-title">安全态势总览</h1>
-          <p class="view-desc">实时掌握多架构资产风险分布、Backport 免误报判定与 L1–L4 分级平滑热修复闭环进度。</p>
+          <p class="view-desc">内网离线域基线 ${esc(catVer)} · 多架构风险评估、Backport 免误报与 L1–L4 平滑热修复闭环。</p>
         </div>
         <div class="view-actions">
-          <button class="btn" id="dashExportManifest">导出脱敏需求清单 JSON</button>
-          <button class="btn btn-primary" id="dashGoWorkshop">进入联网智能备包</button>
+          <button class="btn" id="dashExportManifest">导出需求清单</button>
+          <button class="btn btn-primary" id="dashGoWorkshop">联网备包工坊</button>
         </div>
       </div>
 
-      <!-- Interactive 4-Step Air-Gap Hot-Patching Closed Loop -->
-      <section class="stepper-ribbon" aria-label="4步离线热修复闭环">
-        <div class="step-card" onclick="OpsShield.navigate('scanner')">
-          <div class="step-num">1</div>
-          <div class="step-info">
-            <div class="step-title">多架构资产漏洞扫描</div>
-            <div class="step-sub">无 Agent 只读采集 · Backport 防误报</div>
-            <div class="step-count">${wf.step1_hosts_scanned} 台主机 · ${wf.step1_open_findings} 项待修</div>
+      <!-- Taste Skill Asymmetric 3-Chamber Bento Telemetry Grid -->
+      <section class="bento-hero-grid" aria-label="核心遥测指标">
+        <!-- Chamber 1 (Primary Focus): Threat Spectrum & Actionable Chips -->
+        <div class="bento-card ${k.open_vulns > 0 ? "bento-threat" : ""}">
+          <div class="kpi-top">
+            <span>待处置威胁光谱</span>
+            ${k.stale_memory_so > 0 ? `<button type="button" class="kpi-chip-btn" onclick="OpsShield.jumpToScannerFilter('stale')"><span class="pill pill-warning">${k.stale_memory_so} 内存旧库</span></button>` : ""}
+          </div>
+          <div class="kpi-main-row">
+            <div class="kpi-val ${k.open_vulns > 0 ? "val-alert" : ""}" data-count="${k.open_vulns}">${k.open_vulns}</div>
+            <span class="text-xs text-muted">点击下方徽标直达筛选</span>
+          </div>
+          <div class="telemetry-bar" title="严重 ${k.critical} / 高危 ${k.high} / 中危 ${k.medium || 0} / 免升 ${k.backport_safe}">
+            ${k.critical > 0 ? `<span class="telemetry-seg seg-critical" style="width:${critPct}%"></span>` : ""}
+            ${k.high > 0 ? `<span class="telemetry-seg seg-high" style="width:${highPct}%"></span>` : ""}
+            ${k.medium > 0 ? `<span class="telemetry-seg seg-medium" style="width:${medPct}%"></span>` : ""}
+            ${k.backport_safe > 0 ? `<span class="telemetry-seg seg-safe" style="width:${bpPct}%"></span>` : ""}
+          </div>
+          <div class="kpi-chip-row">
+            <button type="button" class="kpi-chip-btn" onclick="OpsShield.jumpToScannerFilter('open')"><span class="pill pill-critical">严重 ${k.critical}</span></button>
+            <button type="button" class="kpi-chip-btn" onclick="OpsShield.jumpToScannerFilter('open')"><span class="pill pill-high">高危 ${k.high}</span></button>
+            ${k.kev_open_count > 0 ? `<button type="button" class="kpi-chip-btn" onclick="OpsShield.jumpToScannerFilter('kev')"><span class="pill pill-kev">KEV ${k.kev_open_count}</span></button>` : ""}
+            ${k.newly_discovered_count > 0 ? `<button type="button" class="kpi-chip-btn" onclick="OpsShield.jumpToScannerFilter('new')"><span class="pill pill-new">NEW ${k.newly_discovered_count}</span></button>` : ""}
+            <button type="button" class="kpi-chip-btn" onclick="OpsShield.jumpToScannerFilter('backport')"><span class="pill pill-safe">免升 ${k.backport_safe}</span></button>
           </div>
         </div>
-        <div class="step-card" onclick="OpsShield.exportManifestFlow()">
-          <div class="step-num">2</div>
-          <div class="step-info">
-            <div class="step-title">导出脱敏需求清单</div>
-            <div class="step-sub">按 OS + 架构自动去重 · 0 敏感凭证</div>
-            <div class="step-count">${wf.step2_manifest_groups} 组去重升级需求</div>
+
+        <!-- Chamber 2: Smooth Hot-Patch Coverage Ring Gauge -->
+        <div class="bento-card">
+          <div class="kpi-top"><span>平滑热修覆盖率</span><span class="kpi-meta-tag tag-safe">L1 / L2</span></div>
+          <div class="bento-ring-row">
+            <div>
+              <div class="kpi-val" style="margin:2px 0 4px;"><span data-count="${k.smooth_repair_rate}" data-decimals="1">${k.smooth_repair_rate}</span><span class="kpi-unit">%</span></div>
+              <div class="kpi-foot"><span>零中断 ${k.l1_l2_count} / ${k.actionable_total} 项</span></div>
+            </div>
+            <svg class="ring-gauge" viewBox="0 0 60 60" aria-hidden="true">
+              <circle class="ring-track" cx="30" cy="30" r="${ringRadius}" />
+              <circle class="ring-progress" cx="30" cy="30" r="${ringRadius}"
+                stroke-dasharray="${ringCirc.toFixed(2)}" stroke-dashoffset="${ringOffset.toFixed(2)}" />
+            </svg>
           </div>
+          <div class="kpi-foot"><span>L4 静默预装待维护窗重启 ${k.pending_reboot_count} 项</span></div>
         </div>
-        <div class="step-card" onclick="OpsShield.navigate('workshop')">
-          <div class="step-num">3</div>
-          <div class="step-info">
-            <div class="step-title">联网智能批量备包</div>
-            <div class="step-sub">同 LTS 稳定版 + 官方源 + SHA256 验签</div>
-            <div class="step-count">${wf.step3_bundles_ready} 个就绪离线升级包</div>
+
+        <!-- Chamber 3: Stacked Dual Compact Telemetry Strip (Assets + Vault) -->
+        <div class="bento-stack">
+          <div class="bento-subcard">
+            <div class="subcard-head">
+              <span class="subcard-label">纳管多架构资产</span>
+              <span class="subcard-val mono" data-count="${k.total_hosts}">${k.total_hosts}</span>
+            </div>
+            <div class="telemetry-bar">
+              ${k.arm64_hosts > 0 ? `<span class="telemetry-seg seg-cyan" style="width:${armPct}%"></span>` : ""}
+              ${k.x86_64_hosts > 0 ? `<span class="telemetry-seg seg-brand" style="width:${x86Pct}%"></span>` : ""}
+            </div>
+            <div class="subcard-meta"><span>ARM64 ${k.arm64_hosts} 台</span><span>x86_64 ${k.x86_64_hosts} 台</span></div>
           </div>
-        </div>
-        <div class="step-card" onclick="OpsShield.navigate('patcher')">
-          <div class="step-num">4</div>
-          <div class="step-info">
-            <div class="step-title">导入离线包分级热修复</div>
-            <div class="step-sub">Dry-Run 干跑 · L1-L4 热切与一键回滚</div>
-            <div class="step-count">${wf.step4_patched_or_staged} 项已处置 · ${wf.step4_snapshots} 份快照</div>
+
+          <div class="bento-subcard">
+            <div class="subcard-head">
+              <span class="subcard-label">离线制品与回滚快照</span>
+              <span class="subcard-val mono"><span data-count="${k.bundles_ready}">${k.bundles_ready}</span><span class="text-xs text-muted fw-400"> / <span data-count="${k.snapshots_total}">${k.snapshots_total}</span></span></span>
+            </div>
+            <div class="telemetry-bar">
+              <span class="telemetry-seg seg-brand" style="width:${bundleBarPct}%"></span>
+              <span class="telemetry-seg seg-safe" style="width:${snapBarPct}%"></span>
+            </div>
+            <div class="subcard-meta"><span>SHA256 验签就绪</span><span>支持一键回滚</span></div>
           </div>
         </div>
       </section>
 
-      <!-- Core KPI Cards -->
-      <section class="kpi-grid">
-        <div class="kpi-card">
-          <div class="kpi-top"><span>纳管主机总数</span><span class="pill pill-blue">多架构</span></div>
-          <div class="kpi-val">${k.total_hosts}</div>
-          <div class="kpi-foot">
-            <span>ARM64 (aarch64): <strong>${k.arm64_hosts}</strong> 台</span>
-            <span>·</span>
-            <span>x86_64: <strong>${k.x86_64_hosts}</strong> 台</span>
+      <!-- Archify Embedded Interactive Cross-Network Topology -->
+      <section class="archify-panel" aria-label="跨网隔离摆渡与平滑热修交互式拓扑">
+        <div class="archify-head">
+          <div class="archify-title-wrap">
+            <span class="archify-title">跨网隔离摆渡与平滑热修拓扑</span>
+            <span class="kpi-meta-tag">可点击节点跳转</span>
+          </div>
+          <div class="archify-controls">
+            <div class="arch-seg" role="tablist" aria-label="拓扑数据流向筛选">
+              <button type="button" class="arch-seg-btn active" data-arch-flow="all">全部链路</button>
+              <button type="button" class="arch-seg-btn" data-arch-flow="plan1">方案一 离线库</button>
+              <button type="button" class="arch-seg-btn" data-arch-flow="plan2">方案二 二合一包</button>
+            </div>
+            <button type="button" class="btn btn-xs" id="btnOpenArchModal">全屏架构图</button>
           </div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-top"><span>待修复 CVE 总数</span>${k.stale_memory_so > 0 ? `<span class="pill pill-warning">含 ${k.stale_memory_so} 项内存旧库</span>` : ""}</div>
-          <div class="kpi-val">${k.open_vulns}</div>
-          <div class="kpi-foot">
-            <span class="pill pill-critical">严重 ${k.critical}</span>
-            <span class="pill pill-high">高危 ${k.high}</span>
-            ${k.kev_open_count > 0 ? `<span class="pill pill-kev">KEV ${k.kev_open_count}</span>` : ""}
-            ${k.newly_discovered_count > 0 ? `<span class="pill pill-new">NEW ${k.newly_discovered_count}</span>` : ""}
-            <span class="pill pill-safe">Backport 免升 ${k.backport_safe}</span>
-          </div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-top"><span>零中断/平滑可修率</span><span class="pill pill-L1">L1 + L2</span></div>
-          <div class="kpi-val">${k.smooth_repair_rate}%</div>
-          <div class="kpi-foot">
-            <span>L1/L2 零中断项 ${k.l1_l2_count} / ${k.actionable_total}</span>
-            <span>·</span>
-            <span>L4 待重启 ${k.pending_reboot_count}</span>
-          </div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-top"><span>离线制品与回滚保障</span><span class="pill pill-neutral">SHA256</span></div>
-          <div class="kpi-val">${k.bundles_ready} <span class="text-muted text-sm">/ ${k.snapshots_total}</span></div>
-          <div class="kpi-foot">
-            <span>就绪离线包 <strong>${k.bundles_ready}</strong> 份</span>
-            <span>·</span>
-            <span>留存快照 <strong>${k.snapshots_total}</strong> 份</span>
-          </div>
+        <div class="arch-canvas">
+          <button type="button" class="arch-node" onclick="OpsShield.navigate('assets')" title="点击进入多架构资产中心">
+            <span class="arch-node-zone">隔离内网域</span>
+            <span class="arch-node-name">多架构目标资产</span>
+            <span class="arch-node-meta">${wf.step1_hosts_scanned} 台在线 · ARM/x86</span>
+          </button>
+
+          <svg class="arch-link-svg" viewBox="0 0 74 46" aria-hidden="true">
+            <path class="arch-wire wire-base" d="M 4 23 L 68 23" />
+            <path class="arch-wire wire-p1" data-wire="plan1" d="M 4 16 L 68 16" />
+            <path class="arch-wire wire-p2" data-wire="plan2" d="M 4 30 L 68 30" />
+            <text x="37" y="10" text-anchor="middle" class="arch-gap-label">只读采集</text>
+          </svg>
+
+          <button type="button" class="arch-node" onclick="OpsShield.navigate('scanner')" title="点击进入漏洞扫描与 SBOM 导出">
+            <span class="arch-node-zone">隔离内网域</span>
+            <span class="arch-node-name">漏洞扫描与 SBOM 底账</span>
+            <span class="arch-node-meta">${wf.step1_open_findings} 待修 · ${wf.step2_manifest_groups} 组需求</span>
+          </button>
+
+          <svg class="arch-link-svg" viewBox="0 0 74 46" aria-hidden="true">
+            <line x1="37" y1="2" x2="37" y2="44" stroke="var(--amber)" stroke-width="1" stroke-dasharray="3 3" opacity="0.65" />
+            <path class="arch-wire wire-p2" data-wire="plan2" d="M 4 16 C 28 16, 46 16, 70 16" />
+            <path class="arch-wire wire-p1" data-wire="plan1" d="M 70 30 C 46 30, 28 30, 4 30" />
+            <text x="37" y="9" text-anchor="middle" class="arch-gap-label">网闸 SHA256</text>
+          </svg>
+
+          <button type="button" class="arch-node zone-ext" onclick="OpsShield.navigate('workshop')" title="点击进入外网备包工坊">
+            <span class="arch-node-zone">外网备包域</span>
+            <span class="arch-node-name">OSV + KEV 智能备包</span>
+            <span class="arch-node-meta">${wf.step3_bundles_ready} 份就绪离线包</span>
+          </button>
+
+          <svg class="arch-link-svg" viewBox="0 0 74 46" aria-hidden="true">
+            <path class="arch-wire wire-p1" data-wire="plan1" d="M 4 16 L 68 16" />
+            <path class="arch-wire wire-p2" data-wire="plan2" d="M 4 30 L 68 30" />
+            <text x="37" y="10" text-anchor="middle" class="arch-gap-label">验签导入</text>
+          </svg>
+
+          <button type="button" class="arch-node zone-safe" onclick="OpsShield.navigate('patcher')" title="点击进入离线平滑热修复流水线">
+            <span class="arch-node-zone">执行与灾备</span>
+            <span class="arch-node-name">L1–L4 零重启热修</span>
+            <span class="arch-node-meta">${wf.step4_patched_or_staged} 已处置 · ${wf.step4_snapshots} 快照</span>
+          </button>
         </div>
       </section>
 
-      <!-- OS Distribution Matrix -->
-      <section class="os-matrix">
+      <!-- 5-Node OS Telemetry Matrix -->
+      <section class="os-matrix" aria-label="操作系统分布">
         ${data.os_matrix
-          .map(
-            (os) => `
-          <div class="os-tile">
+          .map((os) => {
+            const fillPct = os.open_vulns > 0 ? Math.max(12, Math.round((os.open_vulns / maxOsVulns) * 100)) : 100;
+            return `
+          <div class="os-tile" title="${esc(os.label)} (${esc(os.pkg)})">
             <div class="os-tile-head">
-              <span class="os-tile-name">${esc(os.label)}</span>
-              <span class="pill pill-neutral">${esc(os.pkg)}</span>
+              <div class="os-tile-label-wrap">
+                <span class="os-status-dot ${os.open_vulns > 0 ? "risk" : "ok"}"></span>
+                <span class="os-tile-name">${esc(shortOsName(os.label))}</span>
+              </div>
+              <span class="os-pkg-label mono">${esc(os.pkg.split(" / ")[0])}</span>
             </div>
             <div class="os-tile-metrics">
-              <span>主机 <strong style="color:var(--text-primary)">${os.hosts}</strong> 台</span>
-              <span>待修 <strong style="color:${os.open_vulns > 0 ? "var(--crimson)" : "var(--emerald)"}">${os.open_vulns}</strong> 项</span>
+              <span>${os.hosts} 台 · ${os.archs.length ? os.archs.map((a) => `<span class="mono">${esc(a)}</span>`).join("/") : "—"}</span>
+              <strong style="color:${os.open_vulns > 0 ? "var(--crimson)" : "var(--emerald)"}">${os.open_vulns} 项</strong>
             </div>
-            <div style="display:flex;gap:4px;flex-wrap:wrap;">
-              ${os.archs.length ? os.archs.map((a) => ns.archTag(a)).join("") : `<span class="text-xs text-muted">暂无资产</span>`}
-            </div>
-          </div>`
-          )
+            <div class="os-risk-track"><div class="os-risk-fill ${os.open_vulns === 0 ? "clean" : ""}" style="width:${fillPct}%"></div></div>
+          </div>`;
+          })
           .join("")}
       </section>
 
-      <!-- Bottom Split: Top Priority Vulns + Recent Audit Feed -->
+      <!-- Primary Stage: Top Priority Vulns + Recent Audit Feed -->
       <section class="grid-2-1">
         <div class="panel">
           <div class="panel-header">
-            <h2 class="panel-title">高优待处置漏洞 TOP 列表</h2>
-            <button class="btn btn-xs" onclick="OpsShield.navigate('scanner')">查看全部扫描结果</button>
+            <h2 class="panel-title">高优待处置漏洞 <span class="text-xs text-muted fw-400">· 点击任意行透视详情</span></h2>
+            <button class="btn btn-xs btn-ghost" onclick="OpsShield.navigate('scanner')">查看全部 →</button>
           </div>
           <div class="table-wrap">
             ${
               data.top_findings.length
-                ? `<table class="data-table">
+                ? `<table class="data-table dashboard-top-table">
+                    <colgroup>
+                      <col style="width:21%" />
+                      <col style="width:25%" />
+                      <col style="width:24%" />
+                      <col style="width:15%" />
+                      <col style="width:15%" />
+                    </colgroup>
                     <thead>
                       <tr>
                         <th>主机 / 架构</th>
-                        <th>CVE / CVSS</th>
-                        <th>组件与版本演进</th>
-                        <th>修复分级</th>
-                        <th>快捷处置</th>
+                        <th>CVE / 风险计量</th>
+                        <th>组件与目标版本</th>
+                        <th>分级</th>
+                        <th style="text-align:right;">快捷处置</th>
                       </tr>
                     </thead>
                     <tbody>
                       ${data.top_findings
                         .map(
                           (f) => `
-                        <tr>
+                        <tr class="clickable" onclick="OpsShield.openFindingDrawer(${f.id})">
                           <td>
-                            <div class="fw-600">${esc(f.host_name)}</div>
-                            <div style="margin-top:2px;">${ns.archTag(f.arch)} <span class="text-xs text-muted">${esc(f.pkg_manager.toUpperCase())}</span></div>
+                            <div class="fw-600 clamp-1" title="${esc(f.host_name)}">${esc(f.host_name)}</div>
+                            <div class="cell-sub">${ns.archTag(f.arch)} <span class="text-xs text-muted">${esc(f.pkg_manager.toUpperCase())}</span></div>
                           </td>
                           <td>
-                            <div class="mono fw-600">${esc(f.cve_id)} ${ns.kevBadge(f.kev_exploited)} ${ns.newBadge(f.is_newly_discovered)}</div>
-                            <div style="margin-top:2px;">${ns.severityBadge(f.severity)} <span class="mono text-xs text-muted">${Number(f.cvss).toFixed(1)}</span></div>
+                            <div class="cell-badges"><span class="mono fw-600">${esc(f.cve_id)}</span> ${ns.kevBadge(f.kev_exploited)} ${ns.newBadge(f.is_newly_discovered)}</div>
+                            <div class="cell-sub">${ns.severityBadge(f.severity)} ${ns.cvssMeter(f.cvss, f.severity)}</div>
                           </td>
                           <td>
-                            <div class="fw-600">${esc(f.component)}</div>
-                            <div class="mono text-xs text-muted">${esc(f.current_version)} → ${esc(f.target_version)}</div>
+                            <div class="fw-600 clamp-1">${esc(f.component)}</div>
+                            <div class="mono text-xs text-muted clamp-1" title="${esc(f.current_version)} → ${esc(f.target_version)}">${esc(f.current_version)} → ${esc(f.target_version)}</div>
                           </td>
                           <td>${ns.levelBadge(f.patch_level)}</td>
-                          <td>
-                            <div style="display:flex;gap:6px;">
+                          <td style="text-align:right;" onclick="event.stopPropagation()">
+                            <div class="row-actions">
                               ${
                                 f.finding_type === "stale_memory_so"
-                                  ? `<button class="btn btn-xs btn-emerald" onclick="OpsShield.jumpToPatch([${f.id}])">优雅重载</button>`
-                                  : `<button class="btn btn-xs" onclick="OpsShield.navigate('workshop')">去备包</button>
-                                     <button class="btn btn-xs btn-primary" onclick="OpsShield.jumpToPatch([${f.id}])">编排热修</button>`
+                                  ? `<button class="btn btn-xs btn-emerald" onclick="OpsShield.jumpToPatch([${f.id}])">重载</button>`
+                                  : `<button class="btn btn-xs" onclick="OpsShield.navigate('workshop')">备包</button>
+                                     <button class="btn btn-xs btn-primary" onclick="OpsShield.jumpToPatch([${f.id}])">热修</button>`
                               }
                             </div>
                           </td>
@@ -187,8 +283,8 @@ window.OpsShield = window.OpsShield || {};
 
         <div class="panel">
           <div class="panel-header">
-            <h2 class="panel-title">最近修复与审计动态</h2>
-            <button class="btn btn-xs" onclick="OpsShield.navigate('rollback')">完整审计</button>
+            <h2 class="panel-title">最近审计动态</h2>
+            <button class="btn btn-xs btn-ghost" onclick="OpsShield.navigate('rollback')">完整记录 →</button>
           </div>
           <div class="panel-body">
             <div class="audit-list">
@@ -199,7 +295,7 @@ window.OpsShield = window.OpsShield || {};
                   <span class="audit-dot ${esc(a.result)}"></span>
                   <div style="flex:1;min-width:0;">
                     <div class="fw-600">${esc(a.action)}</div>
-                    <div class="text-xs text-secondary">${esc(a.target)}</div>
+                    <div class="text-xs text-secondary clamp-1" title="${esc(a.target)}">${esc(a.target)}</div>
                     <div class="mono text-xs text-muted" style="margin-top:2px;">${esc(a.created_at)}</div>
                   </div>
                 </div>`
@@ -216,6 +312,17 @@ window.OpsShield = window.OpsShield || {};
       ns.setWorkMode("online");
       ns.navigate("workshop");
     };
+    const openArchBtn = document.getElementById("btnOpenArchModal");
+    if (openArchBtn) openArchBtn.onclick = () => ns.openArchModal();
+    el.querySelectorAll("[data-arch-flow]").forEach((btn) => {
+      btn.onclick = () => {
+        const flow = btn.dataset.archFlow;
+        el.querySelectorAll("[data-arch-flow]").forEach((b) => b.classList.toggle("active", b === btn));
+        el.querySelectorAll("[data-wire]").forEach((w) => {
+          w.classList.toggle("dimmed", flow !== "all" && w.dataset.wire !== flow);
+        });
+      };
+    });
   };
 
   /* =========================================================================
@@ -230,7 +337,7 @@ window.OpsShield = window.OpsShield || {};
 
     el.innerHTML = `
       <div class="view-header">
-        <div>
+        <div class="view-header-copy">
           <h1 class="view-title">多架构主机资产中心</h1>
           <p class="view-desc">统一纳管银河麒麟 V10（服务器 RPM / 桌面 DEB）、Ubuntu、CentOS/Rocky 及 Windows Server，支持 SSH/WinRM/本机只读自检与演练节点。</p>
         </div>
@@ -269,7 +376,10 @@ window.OpsShield = window.OpsShield || {};
                   (h) => `
                 <tr class="clickable" onclick="OpsShield.openHostDrawer(${h.id})">
                   <td>
-                    <div class="fw-600">${esc(h.name)}</div>
+                    <div class="fw-600" style="display:flex;align-items:center;gap:7px;">
+                      <span class="os-status-dot ${h.open_findings > 0 ? "risk" : "ok"}"></span>
+                      <span>${esc(h.name)}</span>
+                    </div>
                     <div class="text-xs text-muted">${esc(ns.topologyLabel(h.topology))} · ${h.installed_components.length} 个组件</div>
                   </td>
                   <td>
@@ -577,12 +687,20 @@ window.OpsShield = window.OpsShield || {};
   ns.latestReevalReport = null;
 
   ns.renderScanner = async function () {
+    if (ns.pendingScanFilter) {
+      scanFilter = ns.pendingScanFilter;
+      ns.pendingScanFilter = null;
+    }
     const el = document.getElementById("viewContainer");
     const [{ findings }, { hosts }, intel] = await Promise.all([
       ns.api("/api/findings"),
       ns.api("/api/hosts"),
       ns.api("/api/intel/status"),
     ]);
+
+    findings.forEach((f) => {
+      ns.findingsById[f.id] = f;
+    });
 
     const openCnt = findings.filter((f) => f.status === "open").length;
     const newCnt = findings.filter((f) => f.is_newly_discovered && f.status === "open").length;
@@ -653,46 +771,46 @@ window.OpsShield = window.OpsShield || {};
 
     el.innerHTML = `
       <div class="view-header">
-        <div>
-          <h1 class="view-title">精准漏洞扫描与离线需求清单</h1>
-          <p class="view-desc">100% 只读采集 · 自动持久化软件版本底账（SBOM），支持方案一免连机秒级重算与方案二脱敏快照导出。</p>
+        <div class="view-header-copy">
+          <h1 class="view-title">漏洞扫描与离线清单</h1>
+          <p class="view-desc">100% 只读采集并持久化软件底账，支持方案一免连机重算与方案二脱敏 SBOM 导出。</p>
         </div>
         <div class="view-actions">
-          <button class="btn" id="btnPreviewManifest">导出缺失补丁需求清单</button>
-          <button class="btn btn-primary" id="btnRunSelectedScan">一键全量连机扫描</button>
+          <button class="btn" id="btnPreviewManifest">导出需求清单</button>
+          <button class="btn btn-primary" id="btnRunSelectedScan">全量连机扫描</button>
         </div>
       </div>
 
       <!-- Dual Offline Discovery Paths -->
       <section class="dual-path-bar">
         <div class="path-card path-plan1">
-          <div style="flex:1;min-width:200px;">
-            <div style="display:flex;align-items:center;gap:6px;">
+          <div class="path-card-copy">
+            <div class="path-card-head">
               <span class="pill pill-blue">方案一</span>
-              <strong class="text-sm">导入离线漏洞库包 · 1 秒免连机重算</strong>
+              <strong class="text-sm">导入离线漏洞库 · 免连机秒级重算</strong>
             </div>
-            <div class="text-xs text-muted" style="margin-top:3px;">上传外网导出的 <span class="mono">opsshield_vulndb_*.json</span>，SHA256 验签并直接基于 SQLite 底账重算新漏洞</div>
+            <div class="text-xs text-muted">上传外网导出的 <span class="mono">opsshield_vulndb_*.json</span>，SHA256 验签并基于存量底账秒级重算。</div>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <div class="path-card-actions">
             <label class="btn btn-sm btn-primary" style="cursor:pointer;">
-              导入离线漏洞库包
+              导入漏洞库包
               <input type="file" id="catalogFileInput" accept=".json" class="hidden" />
             </label>
-            <button class="btn btn-sm" id="btnInstantReeval" title="不连机直接用当前漏洞库重算存量底账">现库秒级重算</button>
+            <button class="btn btn-sm" id="btnInstantReeval" title="不连机直接用当前漏洞库重算存量底账">现库重算</button>
           </div>
         </div>
 
         <div class="path-card path-plan2">
-          <div style="flex:1;min-width:200px;">
-            <div style="display:flex;align-items:center;gap:6px;">
+          <div class="path-card-copy">
+            <div class="path-card-head">
               <span class="pill pill-safe">方案二 · 一趟流</span>
-              <strong class="text-sm">导出脱敏软件快照 (SBOM) 供外网碰撞合包</strong>
+              <strong class="text-sm">导出脱敏 SBOM 快照 · 外网二合一合包</strong>
             </div>
-            <div class="text-xs text-muted" style="margin-top:3px;">导出严格脱敏的 <span class="mono">opsshield_sbom_snapshot_*.json</span>（0 密码/私钥），外网打二合一总包单次导回</div>
+            <div class="text-xs text-muted">导出零凭据的 <span class="mono">opsshield_sbom_snapshot_*.json</span>，外网碰撞打二合一总包单次导回。</div>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn btn-sm btn-emerald" id="btnExportSbom">导出服务器软件快照 (SBOM)</button>
-            <button class="btn btn-sm" onclick="OpsShield.navigate('patcher')">导入二合一总包</button>
+          <div class="path-card-actions">
+            <button class="btn btn-sm btn-emerald" id="btnExportSbom">导出 SBOM 快照</button>
+            <button class="btn btn-sm" onclick="OpsShield.navigate('patcher')">导入二合一包</button>
           </div>
         </div>
       </section>
@@ -700,51 +818,49 @@ window.OpsShield = window.OpsShield || {};
       ${reevalHtml}
 
       <!-- Target Host Selection Strip -->
-      <div class="panel" style="margin-bottom:16px;">
-        <div class="panel-body" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-            <span class="text-xs fw-600 text-muted">扫描范围：</span>
-            ${hosts
-              .map(
-                (h) => `
-              <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer;">
-                <input type="checkbox" class="scan-host-cb" value="${h.id}" checked />
-                <span>${esc(h.name)}</span>
-                ${ns.archTag(h.arch)}
-              </label>`
-              )
-              .join("")}
-          </div>
-          <span class="text-xs text-muted">
-            当前漏洞库：<span class="mono fw-600">${esc(intel.catalog_version)}</span> (${intel.total_rules} 条规则 · KEV ${intel.kev_count} 条)
-          </span>
+      <div class="host-scope-strip">
+        <div class="host-scope-list">
+          <span class="text-xs fw-600 text-muted">扫描范围</span>
+          ${hosts
+            .map(
+              (h) => `
+            <label class="scope-chip">
+              <input type="checkbox" class="scan-host-cb" value="${h.id}" checked />
+              <span>${esc(h.name)}</span>
+              ${ns.archTag(h.arch)}
+            </label>`
+            )
+            .join("")}
         </div>
+        <span class="text-xs text-muted nowrap">
+          基线 <span class="mono fw-600">${esc(intel.catalog_version)}</span> · ${intel.total_rules} 条 / KEV ${intel.kev_count}
+        </span>
       </div>
 
       <div class="toolbar">
         <div class="filter-pills">
-          <button class="filter-pill ${scanFilter === "all" ? "active" : ""}" data-sf="all">全部评估项 (${findings.length})</button>
-          <button class="filter-pill ${scanFilter === "open" ? "active" : ""}" data-sf="open">待修复漏洞 (${openCnt})</button>
-          ${newCnt > 0 ? `<button class="filter-pill ${scanFilter === "new" ? "active" : ""}" data-sf="new">NEW 新检出 (${newCnt})</button>` : ""}
-          ${kevCnt > 0 ? `<button class="filter-pill ${scanFilter === "kev" ? "active" : ""}" data-sf="kev">KEV 在野利用 (${kevCnt})</button>` : ""}
-          <button class="filter-pill ${scanFilter === "backport" ? "active" : ""}" data-sf="backport">Backport 已修免升 (${bpCnt})</button>
-          <button class="filter-pill ${scanFilter === "stale" ? "active" : ""}" data-sf="stale">内存旧 .so 告警 (${staleCnt})</button>
-          <button class="filter-pill ${scanFilter === "L4" ? "active" : ""}" data-sf="L4">L4 需重启项 (${l4Cnt})</button>
+          <button class="filter-pill ${scanFilter === "all" ? "active" : ""}" data-sf="all">全部 (${findings.length})</button>
+          <button class="filter-pill ${scanFilter === "open" ? "active" : ""}" data-sf="open">待修 (${openCnt})</button>
+          ${newCnt > 0 ? `<button class="filter-pill ${scanFilter === "new" ? "active" : ""}" data-sf="new">NEW (${newCnt})</button>` : ""}
+          ${kevCnt > 0 ? `<button class="filter-pill ${scanFilter === "kev" ? "active" : ""}" data-sf="kev">KEV (${kevCnt})</button>` : ""}
+          <button class="filter-pill ${scanFilter === "backport" ? "active" : ""}" data-sf="backport">Backport 免升 (${bpCnt})</button>
+          <button class="filter-pill ${scanFilter === "stale" ? "active" : ""}" data-sf="stale">内存旧库 (${staleCnt})</button>
+          <button class="filter-pill ${scanFilter === "L4" ? "active" : ""}" data-sf="L4">L4 需重启 (${l4Cnt})</button>
         </div>
-        <button class="btn btn-sm btn-primary" onclick="OpsShield.navigate('patcher')">将待修项送入热修复流水线</button>
+        <button class="btn btn-sm btn-primary" onclick="OpsShield.navigate('patcher')">送入热修复流水线</button>
       </div>
 
       <div class="panel">
         <div class="table-wrap">
-          <table class="data-table">
+          <table class="data-table scanner-table">
             <thead>
               <tr>
                 <th>主机 / 架构</th>
-                <th>CVE / CVSS / 情报标记</th>
-                <th>影响组件与版本演进</th>
-                <th>智能判定标签</th>
-                <th>业务影响分级</th>
-                <th>当前状态</th>
+                <th>CVE / 情报</th>
+                <th>组件与版本演进</th>
+                <th>判定来源</th>
+                <th>分级</th>
+                <th>状态</th>
               </tr>
             </thead>
             <tbody>
@@ -753,35 +869,34 @@ window.OpsShield = window.OpsShield || {};
                   ? shown
                       .map(
                         (f) => `
-                    <tr>
+                    <tr class="clickable" onclick="OpsShield.openFindingDrawer(${f.id})">
                       <td>
-                        <div class="fw-600">${esc(f.host_name)}</div>
-                        <div style="margin-top:2px;">${ns.archTag(f.arch)} <span class="text-xs text-muted">${esc(f.os_family)}</span></div>
+                        <div class="fw-600 nowrap">${esc(f.host_name)}</div>
+                        <div class="cell-sub">${ns.archTag(f.arch)} <span class="text-xs text-muted">${esc(f.os_family)}</span></div>
                       </td>
                       <td>
-                        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                          <span class="mono fw-600">${esc(f.cve_id)}</span>
+                        <div class="cell-badges">
+                          <span class="mono fw-600 nowrap">${esc(f.cve_id)}</span>
                           ${ns.kevBadge(f.kev_exploited)}
                           ${ns.newBadge(f.is_newly_discovered)}
                         </div>
-                        <div style="margin-top:3px;">${ns.severityBadge(f.severity)} <span class="mono text-xs text-muted">CVSS ${Number(f.cvss).toFixed(1)}</span></div>
+                        <div class="cell-sub">${ns.severityBadge(f.severity)} ${ns.cvssMeter(f.cvss, f.severity)}</div>
                       </td>
                       <td>
-                        <div class="fw-600">${esc(f.component)}</div>
-                        <div class="mono text-xs text-muted">${esc(f.current_version)} → ${esc(f.target_version)}</div>
-                        <div class="text-xs text-secondary" style="max-width:410px;margin-top:3px;">${esc(f.reason)}</div>
+                        <div class="fw-600">${esc(f.component)} <span class="mono text-xs text-muted">${esc(f.current_version)} → ${esc(f.target_version)}</span></div>
+                        <div class="text-xs text-secondary clamp-2" style="max-width:340px;margin-top:3px;" title="${esc(f.reason)}">${esc(f.reason)}</div>
                       </td>
                       <td>
                         ${
                           f.finding_type === "backport_fixed"
-                            ? `<span class="pill pill-safe">发行版回移植防误报</span>`
+                            ? `<span class="pill pill-safe">回移植免升</span>`
                             : f.finding_type === "stale_memory_so"
-                            ? `<span class="pill pill-warning">内存旧 .so 未重载</span>`
+                            ? `<span class="pill pill-warning">内存旧 .so</span>`
                             : f.discovered_via === "vulndb_import"
-                            ? `<span class="pill pill-blue">方案一免连机重算</span>`
+                            ? `<span class="pill pill-blue">方案一重算</span>`
                             : f.discovered_via === "all_in_one_bundle"
-                            ? `<span class="pill pill-blue">方案二二合一重算</span>`
-                            : `<span class="pill pill-neutral">版本基线检出</span>`
+                            ? `<span class="pill pill-blue">方案二合包</span>`
+                            : `<span class="pill pill-neutral">版本基线</span>`
                         }
                       </td>
                       <td>${ns.levelBadge(f.patch_level)}</td>

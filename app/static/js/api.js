@@ -1,7 +1,9 @@
-/* OpsShield API client & shared UI utilities */
+/* OpsShield API client, telemetry widgets & shared UI utilities */
 window.OpsShield = window.OpsShield || {};
 
 (function (ns) {
+  ns.findingsById = ns.findingsById || {};
+
   ns.escapeHtml = function (str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -40,15 +42,62 @@ window.OpsShield = window.OpsShield || {};
     stack.appendChild(el);
     setTimeout(() => {
       el.style.opacity = "0";
-      el.style.transition = "opacity 0.25s";
+      el.style.transform = "translateY(8px)";
+      el.style.transition = "opacity 0.24s ease, transform 0.24s ease";
       setTimeout(() => el.remove(), 260);
     }, 3600);
+  };
+
+  ns.enhanceCodeBlocks = function (root = document) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll(".code-block").forEach((block) => {
+      if (block.dataset.copyEnhanced === "1") return;
+      block.dataset.copyEnhanced = "1";
+      const wrap = document.createElement("div");
+      wrap.className = "code-block-wrap";
+      block.parentNode.insertBefore(wrap, block);
+      wrap.appendChild(block);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "code-copy-btn";
+      btn.textContent = "复制";
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
+        const text = block.textContent || "";
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            ta.remove();
+          }
+          btn.textContent = "已复制 ✓";
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.textContent = "复制";
+            btn.classList.remove("copied");
+          }, 1600);
+        } catch (_) {
+          ns.toast("复制失败，请手动选中复制", "warning");
+        }
+      };
+      wrap.appendChild(btn);
+    });
   };
 
   ns.openDrawer = function (title, subtitle, html) {
     document.getElementById("drawerTitle").textContent = title;
     document.getElementById("drawerSubtitle").textContent = subtitle || "";
-    document.getElementById("drawerBody").innerHTML = html;
+    const body = document.getElementById("drawerBody");
+    body.innerHTML = html;
+    ns.enhanceCodeBlocks(body);
     document.getElementById("drawerBackdrop").classList.remove("hidden");
     document.getElementById("detailDrawer").classList.remove("hidden");
     document.getElementById("detailDrawer").setAttribute("aria-hidden", "false");
@@ -63,7 +112,9 @@ window.OpsShield = window.OpsShield || {};
   ns.openModal = function (title, subtitle, bodyHtml, footerHtml = "") {
     document.getElementById("modalTitle").textContent = title;
     document.getElementById("modalSubtitle").textContent = subtitle || "";
-    document.getElementById("modalBody").innerHTML = bodyHtml;
+    const body = document.getElementById("modalBody");
+    body.innerHTML = bodyHtml;
+    ns.enhanceCodeBlocks(body);
     document.getElementById("modalFooter").innerHTML =
       footerHtml || `<button class="btn" onclick="OpsShield.closeModal()">关闭</button>`;
     document.getElementById("modalBackdrop").classList.remove("hidden");
@@ -73,12 +124,106 @@ window.OpsShield = window.OpsShield || {};
     document.getElementById("modalBackdrop").classList.add("hidden");
   };
 
+  ns.cvssMeter = function (score, severity) {
+    const val = Number(score || 0);
+    const pct = Math.max(8, Math.min(100, Math.round(val * 10)));
+    const cls = ["critical", "high", "medium", "low"].includes(severity) ? severity : val >= 9 ? "critical" : val >= 7 ? "high" : val >= 4 ? "medium" : "low";
+    return `<span class="cvss-meter" title="CVSS ${val.toFixed(1)} / 10"><span class="cvss-track"><span class="cvss-fill ${cls}" style="width:${pct}%"></span></span><span class="cvss-num">${val.toFixed(1)}</span></span>`;
+  };
+
+  ns.openFindingDrawer = function (findingId) {
+    const f = ns.findingsById[findingId];
+    if (!f) return ns.toast("未找到漏洞详情，请刷新列表重试", "warning");
+    const esc = ns.escapeHtml;
+    const isStale = f.finding_type === "stale_memory_so";
+    const isBackport = f.finding_type === "backport_fixed";
+    const typeLabel = isBackport
+      ? "发行版 Backport 安全回移植（免升级）"
+      : isStale
+      ? "内存旧动态库未重载（假修复告警）"
+      : f.discovered_via === "vulndb_import"
+      ? "方案一 · 离线漏洞库免连机重算检出"
+      : f.discovered_via === "all_in_one_bundle"
+      ? "方案二 · 二合一总包重算检出"
+      : "无 Agent 只读基线检出";
+
+    const html = `
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:14px;">
+        ${ns.severityBadge(f.severity)}
+        ${ns.cvssMeter(f.cvss, f.severity)}
+        ${ns.kevBadge(f.kev_exploited)}
+        ${ns.newBadge(f.is_newly_discovered)}
+        ${ns.levelBadge(f.patch_level)}
+      </div>
+
+      <div class="alert-strip ${isBackport ? "success" : f.kev_exploited ? "danger" : "info"}">
+        <div>
+          <strong>智能判定来源</strong>：${esc(typeLabel)}<br/>
+          ${f.title ? `<span>${esc(f.title)}</span>` : ""}
+        </div>
+      </div>
+
+      <div class="inspector-kv-grid">
+        <div class="inspector-kv">
+          <div class="inspector-k">目标主机</div>
+          <div class="inspector-v">${esc(f.host_name || "-")}</div>
+        </div>
+        <div class="inspector-kv">
+          <div class="inspector-k">架构与包管理器</div>
+          <div class="inspector-v">${ns.archTag(f.arch)} <span class="mono text-xs">${esc((f.pkg_manager || f.os_family || "-").toUpperCase())}</span></div>
+        </div>
+        <div class="inspector-kv">
+          <div class="inspector-k">受影响组件</div>
+          <div class="inspector-v">${esc(f.component)}</div>
+        </div>
+        <div class="inspector-kv">
+          <div class="inspector-k">当前状态</div>
+          <div class="inspector-v">${ns.statusBadge(f.status, f.finding_type)}</div>
+        </div>
+      </div>
+
+      <div class="inspector-kv" style="margin-bottom:14px;">
+        <div class="inspector-k">版本演进路径（同 LTS 分支优先 · 防破坏性升级）</div>
+        <div class="mono fw-600" style="font-size:13.5px;word-break:break-all;">
+          ${esc(f.current_version)} <span style="color:var(--brand);margin:0 4px;">→</span> <span style="color:var(--emerald);">${esc(f.target_version)}</span>
+        </div>
+      </div>
+
+      <h4 style="margin:14px 0 6px;font-size:13.5px;">风险判定依据</h4>
+      <div class="text-sm text-secondary" style="line-height:1.6;padding:11px 13px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:10px;">
+        ${esc(f.reason || "命中本地离线漏洞基线版本区间。")}
+      </div>
+
+      ${
+        f.patch_strategy
+          ? `<h4 style="margin:14px 0 6px;font-size:13.5px;">推荐平滑修复策略</h4>
+             <div class="text-sm text-secondary" style="line-height:1.6;padding:11px 13px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:10px;">
+               ${esc(f.patch_strategy)}
+             </div>`
+          : ""
+      }
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+        ${
+          isBackport
+            ? `<button class="btn" onclick="OpsShield.closeDrawer()">已确认免升，关闭</button>`
+            : isStale
+            ? `<button class="btn btn-emerald" onclick="OpsShield.closeDrawer();OpsShield.jumpToPatch([${f.id}])">立即执行 L1 优雅重载</button>`
+            : `<button class="btn" onclick="OpsShield.closeDrawer();OpsShield.navigate('workshop')">前往外网备包工坊</button>
+               <button class="btn btn-primary" onclick="OpsShield.closeDrawer();OpsShield.jumpToPatch([${f.id}])">编排平滑热修复</button>`
+        }
+      </div>
+    `;
+
+    ns.openDrawer(f.cve_id, `${f.host_name || ""} · ${f.component} · ${f.os_family || ""}`, html);
+  };
+
   ns.severityBadge = function (sev) {
     const map = {
       critical: ["严重", "pill-critical"],
       high: ["高危", "pill-high"],
       medium: ["中危", "pill-L2"],
-      low: ["低危/安全", "pill-safe"],
+      low: ["低危", "pill-safe"],
     };
     const [label, cls] = map[sev] || [sev, "pill-neutral"];
     return `<span class="pill ${cls}">${ns.escapeHtml(label)}</span>`;
@@ -86,7 +231,7 @@ window.OpsShield = window.OpsShield || {};
 
   ns.levelBadge = function (lvl) {
     const labels = {
-      L1: "L1 真热修零中断",
+      L1: "L1 热修零中断",
       L2: "L2 集群滚动",
       L3: "L3 软链秒切",
       L4: "L4 静默预装",
@@ -96,14 +241,14 @@ window.OpsShield = window.OpsShield || {};
 
   ns.statusBadge = function (status, findingType) {
     if (findingType === "backport_fixed" || status === "safe_backport") {
-      return `<span class="pill pill-safe">Backport 已修 · 免升级</span>`;
+      return `<span class="pill pill-safe">Backport 免升</span>`;
     }
     const map = {
       open: ["待修复", "pill-critical"],
       patched: ["已热修复", "pill-safe"],
-      pending_reboot: ["已预装 · 待维护窗重启", "pill-L4"],
+      pending_reboot: ["待维护窗重启", "pill-L4"],
       rolled_back: ["已回滚", "pill-warning"],
-      active: ["已生效 · 可回滚", "pill-safe"],
+      active: ["可回滚", "pill-safe"],
       succeeded: ["执行成功", "pill-safe"],
       preview: ["干跑预演", "pill-blue"],
       failed: ["执行异常", "pill-critical"],
@@ -118,16 +263,16 @@ window.OpsShield = window.OpsShield || {};
   };
 
   ns.kevBadge = function (isKev) {
-    return isKev ? `<span class="pill pill-kev">在野利用 KEV</span>` : "";
+    return isKev ? `<span class="pill pill-kev">KEV</span>` : "";
   };
 
   ns.newBadge = function (isNew) {
-    return isNew ? `<span class="pill pill-new">NEW 新检出</span>` : "";
+    return isNew ? `<span class="pill pill-new">NEW</span>` : "";
   };
 
   ns.bundleTypeBadge = function (btype) {
     if (btype === "all_in_one") {
-      return `<span class="pill pill-blue">二合一总包 (库+补丁)</span>`;
+      return `<span class="pill pill-blue">二合一总包</span>`;
     }
     return `<span class="pill pill-neutral">补丁包</span>`;
   };

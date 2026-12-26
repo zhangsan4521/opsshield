@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpsShield · 御盾 — 交互式跨网安全架构拓扑</title>
+  <style>
+    :root {
+      --bg-canvas: #090a0f;
+      --bg-panel: #11131a;
+      --bg-elevated: #171a23;
+      --bg-slot: #0d0f15;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text-primary: #f3f4f6;
+      --text-secondary: #a1a7b3;
+      --text-muted: #717886;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --accent-border: rgba(59, 130, 246, 0.36);
+      --cyan: #06b6d4;
+      --cyan-soft: rgba(6, 182, 212, 0.12);
+      --emerald: #10b981;
+      --emerald-soft: rgba(16, 185, 129, 0.12);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.12);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.12);
+      --dot-color: rgba(255, 255, 255, 0.07);
+      --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px var(--border), 0 6px 20px -6px rgba(0, 0, 0, 0.55);
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", Consolas, monospace;
+      color-scheme: dark;
+    }
+
+    [data-theme="light"] {
+      --bg-canvas: #f4f5f7;
+      --bg-panel: #ffffff;
+      --bg-elevated: #f8f9fb;
+      --bg-slot: #eef0f4;
+      --border: rgba(17, 24, 39, 0.09);
+      --border-strong: rgba(17, 24, 39, 0.18);
+      --text-primary: #111827;
+      --text-secondary: #4b5563;
+      --text-muted: #6b7280;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.09);
+      --accent-border: rgba(37, 99, 235, 0.28);
+      --cyan: #0891b2;
+      --cyan-soft: rgba(8, 145, 178, 0.09);
+      --emerald: #059669;
+      --emerald-soft: rgba(5, 150, 105, 0.09);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.1);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.09);
+      --dot-color: rgba(17, 24, 39, 0.09);
+      --shadow-card: 0 0 0 1px var(--border), 0 2px 6px rgba(17, 24, 39, 0.05), 0 10px 24px -10px rgba(17, 24, 39, 0.08);
+      color-scheme: light;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      overflow-x: clip;
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(var(--dot-color) 1px, transparent 1px);
+      background-size: 24px 24px;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 0.9375rem;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .arch-shell {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 20px 24px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .arch-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .arch-title {
+      margin: 0;
+      font-size: 1.375rem;
+      font-weight: 650;
+      letter-spacing: -0.022em;
+      text-wrap: balance;
+    }
+
+    .arch-sub {
+      margin: 4px 0 0;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .arch-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      background: var(--bg-slot);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 0.8rem;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .seg-btn.active {
+      background: var(--bg-panel);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+      font-weight: 600;
+    }
+
+    .btn-ghost {
+      border: 1px solid var(--border-strong);
+      background: var(--bg-panel);
+      color: var(--text-primary);
+      font-size: 0.8rem;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background-color 140ms ease, transform 140ms ease;
+    }
+    .btn-ghost:not(:disabled):active { transform: scale(0.96); }
+
+    .arch-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 330px;
+      gap: 16px;
+      align-items: start;
+    }
+
+    .canvas-card {
+      background: var(--bg-panel);
+      border-radius: 14px;
+      box-shadow: var(--shadow-card);
+      border: 1px solid transparent;
+      padding: 16px;
+      overflow-x: auto;
+    }
+
+    .arch-svg {
+      display: block;
+      width: 100%;
+      min-width: 820px;
+      height: auto;
+    }
+
+    /* Interactive SVG Node Styling */
+    .node-group { cursor: pointer; }
+    .node-box {
+      fill: var(--bg-elevated);
+      stroke: var(--border-strong);
+      stroke-width: 1.25;
+      transition: stroke 160ms ease, fill 160ms ease;
+    }
+    .node-group:hover .node-box,
+    .node-group.selected .node-box {
+      stroke: var(--accent);
+      fill: var(--accent-soft);
+    }
+    .node-group.role-guard .node-box { stroke: var(--amber); stroke-dasharray: 5 3; }
+    .node-group.role-guard.selected .node-box,
+    .node-group.role-guard:hover .node-box { fill: var(--amber-soft); stroke: var(--amber); }
+    .node-group.role-safe.selected .node-box,
+    .node-group.role-safe:hover .node-box { fill: var(--emerald-soft); stroke: var(--emerald); }
+
+    .zone-box {
+      fill: var(--bg-slot);
+      stroke: var(--border);
+      stroke-width: 1;
+    }
+    .zone-airgap {
+      fill: transparent;
+      stroke: var(--amber);
+      stroke-width: 1.25;
+      stroke-dasharray: 6 5;
+      opacity: 0.72;
+    }
+
+    .flow-path {
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      transition: opacity 200ms ease, stroke-width 200ms ease;
+    }
+    .flow-p1 { stroke: var(--accent); }
+    .flow-p2 { stroke: var(--emerald); }
+    .flow-internal { stroke: var(--text-muted); stroke-width: 1.5; }
+    .flow-fail { stroke: var(--red); stroke-dasharray: 4 4; stroke-width: 1.6; }
+    .flow-dimmed { opacity: 0.16; }
+
+    @keyframes dashFlow {
+      to { stroke-dashoffset: -28; }
+    }
+    .flow-animated {
+      stroke-dasharray: 7 7;
+      animation: dashFlow 1.6s linear infinite;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .flow-animated { animation: none; }
+    }
+
+    .inspector-card {
+      background: var(--bg-panel);
+      border-radius: 14px;
+      box-shadow: var(--shadow-card);
+      border: 1px solid transparent;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      position: sticky;
+      top: 16px;
+    }
+
+    .insp-role {
+      display: inline-flex;
+      align-self: flex-start;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+
+    .insp-title {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .insp-file {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--cyan);
+      background: var(--bg-slot);
+      border: 1px solid var(--border);
+      padding: 5px 9px;
+      border-radius: 7px;
+      word-break: break-all;
+    }
+
+    .insp-desc {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+      line-height: 1.6;
+      text-wrap: pretty;
+    }
+
+    .insp-list {
+      margin: 0;
+      padding-left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.82rem;
+      color: var(--text-secondary);
+    }
+
+    .legend-bar {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      margin-top: 12px;
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .legend-swatch { width: 14px; height: 2.5px; border-radius: 2px; display: inline-block; }
+
+    @media (max-width: 1080px) {
+      .arch-layout { grid-template-columns: 1fr; }
+      .inspector-card { position: static; }
+    }
+  </style>
+</head>
+<body>
+  <div class="arch-shell">
+    <header class="arch-topbar">
+      <div>
+        <h1 class="arch-title">OpsShield 御盾 · 跨网隔离安全架构图</h1>
+        <p class="arch-sub">点击任意架构节点检视源码契约、安全护栏与失败自动回滚路径。</p>
+      </div>
+      <div class="arch-controls">
+        <div class="seg-group" role="tablist" aria-label="链路筛选">
+          <button type="button" class="seg-btn active" data-flow="all">全部链路</button>
+          <button type="button" class="seg-btn" data-flow="plan1">方案一：离线库重算</button>
+          <button type="button" class="seg-btn" data-flow="plan2">方案二：SBOM 二合一包</button>
+        </div>
+        <button type="button" class="btn-ghost" id="btnArchTheme">切换明暗</button>
+        <a class="btn-ghost" href="/" id="btnBackApp">返回控制台</a>
+      </div>
+    </header>
+
+    <main class="arch-layout">
+      <section class="canvas-card" aria-label="交互式系统架构画布">
+        <svg class="arch-svg" viewBox="0 0 960 520" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--accent)" />
+            </marker>
+            <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--emerald)" />
+            </marker>
+            <marker id="arrMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--text-muted)" />
+            </marker>
+            <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--red)" />
+            </marker>
+          </defs>
+
+          <!-- Zone 1: Isolated Intranet -->
+          <rect class="zone-box" x="20" y="24" width="465" height="472" rx="14" />
+          <text x="38" y="50" fill="var(--text-muted)" font-size="12" font-weight="600">政企隔离内网域（零公网暴露）</text>
+
+          <!-- Zone 2: Physical Air-Gap Boundary -->
+          <rect class="zone-airgap" x="502" y="24" width="116" height="472" rx="12" />
+          <text x="560" y="50" text-anchor="middle" fill="var(--amber)" font-size="11.5" font-weight="700">物理隔离网闸</text>
+          <text x="560" y="68" text-anchor="middle" fill="var(--text-muted)" font-size="10.5">SHA256 验签摆渡</text>
+
+          <!-- Zone 3: Online Intel & Packaging Workshop -->
+          <rect class="zone-box" x="635" y="24" width="305" height="472" rx="14" />
+          <text x="653" y="50" fill="var(--text-muted)" font-size="12" font-weight="600">外网情报与智能备包域</text>
+
+          <!-- Internal Intranet Flows -->
+          <path class="flow-path flow-internal" d="M 225 130 L 268 130" marker-end="url(#arrMuted)" />
+          <path class="flow-path flow-internal" d="M 366 170 L 366 220" marker-end="url(#arrMuted)" />
+          <path class="flow-path flow-internal" d="M 225 260 L 268 260" marker-end="url(#arrMuted)" />
+          <path class="flow-path flow-internal" d="M 132 300 L 132 356" marker-end="url(#arrMuted)" />
+          <path class="flow-path flow-internal" d="M 225 400 L 268 400" marker-end="url(#arrMuted)" />
+          <!-- Automatic Probe Rollback Failure Path -->
+          <path class="flow-path flow-fail" d="M 366 444 L 366 468 L 132 468 L 132 444" marker-end="url(#arrRed)" />
+          <text x="249" y="485" text-anchor="middle" fill="var(--red)" font-size="10.5" font-weight="600">探针异常 → 秒级自动回滚快照恢复</text>
+
+          <!-- Cross-Airgap Plan 1 Flow (VulnDB JSON in) -->
+          <path class="flow-path flow-p1 flow-animated" data-flow-edge="plan1" d="M 656 218 C 585 218, 560 250, 464 250" marker-end="url(#arrBlue)" />
+          <text x="560" y="210" text-anchor="middle" fill="var(--accent)" font-size="10" font-weight="600" data-flow-edge="plan1">方案一 · 离线库 JSON</text>
+
+          <!-- Cross-Airgap Plan 2 Outbound (Sanitized SBOM) -->
+          <path class="flow-path flow-p2 flow-animated" data-flow-edge="plan2" d="M 464 128 C 555 128, 570 156, 656 156" marker-end="url(#arrGreen)" />
+          <text x="560" y="120" text-anchor="middle" fill="var(--emerald)" font-size="10" font-weight="600" data-flow-edge="plan2">方案二 · 脱敏 SBOM</text>
+
+          <!-- Cross-Airgap Plan 2 Inbound (All-in-One .zip) -->
+          <path class="flow-path flow-p2 flow-animated" data-flow-edge="plan2" d="M 656 388 C 565 388, 555 398, 464 398" marker-end="url(#arrGreen)" />
+          <text x="560" y="378" text-anchor="middle" fill="var(--emerald)" font-size="10" font-weight="600" data-flow-edge="plan2">二合一总包 (.zip)</text>
+
+          <!-- External Workshop Internal Flows -->
+          <path class="flow-path flow-internal" d="M 786 170 L 786 210" marker-end="url(#arrMuted)" />
+          <path class="flow-path flow-internal" d="M 786 294 L 786 336" marker-end="url(#arrMuted)" />
+
+          <!-- Nodes: Intranet -->
+          <g class="node-group selected" data-node="hosts" tabindex="0">
+            <rect class="node-box" x="40" y="90" width="185" height="80" rx="10" />
+            <text x="56" y="118" fill="var(--text-primary)" font-size="13" font-weight="650">多架构目标资产</text>
+            <text x="56" y="138" fill="var(--text-secondary)" font-size="11">麒麟 V10 (RPM/DEB+KYSEC)</text>
+            <text x="56" y="154" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">ARM64 · x86_64 · Win</text>
+          </g>
+
+          <g class="node-group" data-node="scanner" tabindex="0">
+            <rect class="node-box" x="268" y="90" width="196" height="80" rx="10" />
+            <text x="284" y="118" fill="var(--text-primary)" font-size="13" font-weight="650">无 Agent 只读扫描引擎</text>
+            <text x="284" y="138" fill="var(--text-secondary)" font-size="11">Backport 防误报 · 内存旧 .so</text>
+            <text x="284" y="154" fill="var(--cyan)" font-size="10.5" font-family="var(--font-mono)">scanner.py · manifest.py</text>
+          </g>
+
+          <g class="node-group" data-node="storage" tabindex="0">
+            <rect class="node-box" x="40" y="220" width="185" height="80" rx="10" />
+            <text x="56" y="248" fill="var(--text-primary)" font-size="13" font-weight="650">SQLite 与双漏洞库</text>
+            <text x="56" y="268" fill="var(--text-secondary)" font-size="11">出厂只读种子 + 运行时增量库</text>
+            <text x="56" y="284" fill="var(--cyan)" font-size="10.5" font-family="var(--font-mono)">database.py · opsshield.db</text>
+          </g>
+
+          <g class="node-group role-safe" data-node="reeval" tabindex="0">
+            <rect class="node-box" x="268" y="220" width="196" height="80" rx="10" />
+            <text x="284" y="248" fill="var(--text-primary)" font-size="13" font-weight="650">免连机秒级重算引擎</text>
+            <text x="284" y="268" fill="var(--text-secondary)" font-size="11">基于 SBOM 底账内存毫秒碰撞</text>
+            <text x="284" y="284" fill="var(--emerald)" font-size="10.5" font-family="var(--font-mono)">0 远程连接 · 检出 NEW/KEV</text>
+          </g>
+
+          <g class="node-group" data-node="rollback" tabindex="0">
+            <rect class="node-box" x="40" y="356" width="185" height="88" rx="10" />
+            <text x="56" y="384" fill="var(--text-primary)" font-size="13" font-weight="650">回滚快照与脱敏审计</text>
+            <text x="56" y="404" fill="var(--text-secondary)" font-size="11">变更前快照 · 一键人工还原</text>
+            <text x="56" y="422" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">HTML / MD / JSON 报告</text>
+          </g>
+
+          <g class="node-group role-guard" data-node="patcher" tabindex="0">
+            <rect class="node-box" x="268" y="356" width="196" height="88" rx="10" />
+            <text x="284" y="384" fill="var(--text-primary)" font-size="13" font-weight="650">L1–L4 平滑热修编排</text>
+            <text x="284" y="404" fill="var(--text-secondary)" font-size="11">USR2 热切 · 300s SSH 看门狗</text>
+            <text x="284" y="422" fill="var(--amber)" font-size="10.5" font-family="var(--font-mono)">patcher.py · 零重启硬锁</text>
+          </g>
+
+          <!-- Air-Gap Guard Badge -->
+          <rect x="518" y="274" width="84" height="58" rx="9" fill="var(--bg-elevated)" stroke="var(--amber)" stroke-width="1.2" />
+          <text x="560" y="299" text-anchor="middle" fill="var(--amber)" font-size="11" font-weight="700">脱敏校验</text>
+          <text x="560" y="317" text-anchor="middle" fill="var(--text-muted)" font-size="10">0 密码/私钥</text>
+
+          <!-- Nodes: External Workshop -->
+          <g class="node-group" data-node="intel" tabindex="0">
+            <rect class="node-box" x="656" y="90" width="262" height="80" rx="10" />
+            <text x="674" y="118" fill="var(--text-primary)" font-size="13" font-weight="650">公网权威情报实时同步</text>
+            <text x="674" y="138" fill="var(--text-secondary)" font-size="11">OSV.dev querybatch + CISA KEV</text>
+            <text x="674" y="154" fill="var(--cyan)" font-size="10.5" font-family="var(--font-mono)">intel_sync.py · 在野利用打标</text>
+          </g>
+
+          <g class="node-group" data-node="collider" tabindex="0">
+            <rect class="node-box" x="656" y="210" width="262" height="84" rx="10" />
+            <text x="674" y="238" fill="var(--text-primary)" font-size="13" font-weight="650">外网离线碰撞与智能选包</text>
+            <text x="674" y="258" fill="var(--text-secondary)" font-size="11">同 LTS 分支优先 · 二次反查 0 高危</text>
+            <text x="674" y="276" fill="var(--cyan)" font-size="10.5" font-family="var(--font-mono)">downloader.py · 官方安全源</text>
+          </g>
+
+          <g class="node-group role-safe" data-node="bundle" tabindex="0">
+            <rect class="node-box" x="656" y="336" width="262" height="88" rx="10" />
+            <text x="674" y="364" fill="var(--text-primary)" font-size="13" font-weight="650">二合一离线总包封装 (.zip)</text>
+            <text x="674" y="384" fill="var(--text-secondary)" font-size="11">最新漏洞库 + 补丁 + 回滚脚本</text>
+            <text x="674" y="404" fill="var(--emerald)" font-size="10.5" font-family="var(--font-mono)">SHA256SUMS · 单次导入三步就绪</text>
+          </g>
+        </svg>
+
+        <div class="legend-bar">
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--accent)"></span>方案一（离线漏洞库更新）</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--emerald)"></span>方案二（脱敏 SBOM ⇄ 二合一总包）</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--red)"></span>探针失败自动回滚保护</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:var(--amber)"></span>安全硬锁 / 隔离边界</span>
+        </div>
+      </section>
+
+      <aside class="inspector-card" id="inspector">
+        <span class="insp-role" id="inspRole">内网资产层</span>
+        <h2 class="insp-title" id="inspTitle">多架构目标资产</h2>
+        <div class="insp-file" id="inspFile">app/database.py (SEED_HOSTS)</div>
+        <p class="insp-desc" id="inspDesc"></p>
+        <ul class="insp-list" id="inspPoints"></ul>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    const NODES = {
+      hosts: {
+        role: "内网资产层",
+        title: "多架构目标资产",
+        file: "app/database.py · /api/hosts",
+        desc: "统一纳管信创及异构主机，屏蔽底层 SSH / WinRM / Local 采集差异，落库凭证全链路脱敏掩码。",
+        points: [
+          "银河麒麟服务器 V10 SP3（aarch64 / RPM / KYSEC 强制）",
+          "银河麒麟桌面 V10（aarch64 / DEB / KYSEC 警告）",
+          "Ubuntu 22.04 LTS（DEB）、CentOS 7.9（RPM）、Windows Server 2019（MSU）"
+        ]
+      },
+      scanner: {
+        role: "内网评估引擎",
+        title: "无 Agent 只读扫描引擎",
+        file: "app/services/scanner.py · manifest.py",
+        desc: "100% 只读采集系统指纹、运行态动态库映射及全量软件底账（SBOM），不安装任何常驻 Agent。",
+        points: [
+          "自动识别发行版 Backport 安全回移植版本，避免误报升级",
+          "扫描 /proc/<pid>/maps 捕获磁盘已升但内存仍映射旧 libssl.so 的假修复",
+          "导出脱敏需求清单与 opsshield_sbom_snapshot JSON（绝不含密码/私钥）"
+        ]
+      },
+      storage: {
+        role: "数据持久化层",
+        title: "SQLite 与双漏洞库分离架构",
+        file: "app/data/vuln_catalog.json · data/vuln_catalog_runtime.json",
+        desc: "采用出厂只读种子库与运行时增量合并库严格分离策略，保障任何网络异常均可安全回退基线。",
+        points: [
+          "app/data/vuln_catalog.json 只读保留 13 条出厂核心基线规则",
+          "data/vuln_catalog_runtime.json 持久化融合 OSV.dev + CISA KEV 与 SHA256",
+          "opsshield.db 存主机底账、扫描发现、离线制品元数据、快照与审计日志"
+        ]
+      },
+      reeval: {
+        role: "方案一核心",
+        title: "免连机秒级重算引擎",
+        file: "app/services/scanner.py · /api/intel/vulndb/import",
+        desc: "导入外网漏洞库更新包并完成 SHA256 验签后，无需重新 SSH/WinRM 连机，直接基于存量底账毫秒级重算。",
+        points: [
+          "校验整库 SHA256，篡改文件直接拦截返回 HTTP 400",
+          "精确标注新增命中的 NEW 漏洞与 CISA KEV 在野利用高危徽标",
+          "当场输出旧版本 → 新版本增量报告，一键直转需求清单"
+        ]
+      },
+      patcher: {
+        role: "安全硬锁核心",
+        title: "L1–L4 分级平滑热修编排",
+        file: "app/services/patcher.py · /api/patch/plan",
+        desc: "按业务影响自动编排四级热修策略，支持 Dry-Run 干跑命令预览、6 步流水线与代码级零自动重启硬锁。",
+        points: [
+          "L1 真热修：Nginx USR2 零断流热切、OpenSSH 300s 防失联看门狗",
+          "L2 集群滚动摘流 / L3 软链原子蓝绿秒切（10s 探针异常回退）",
+          "L4 静默预装：正则硬锁禁用 reboot / shutdown -r / Restart-Computer"
+        ]
+      },
+      rollback: {
+        role: "灾备与合规层",
+        title: "回滚快照与脱敏审计",
+        file: "app/services/patcher.py · /api/snapshots/{id}/rollback",
+        desc: "每次变更前自动留存回滚快照，健康探针失败自动秒级恢复，支持人工一键回滚与多格式验收报告导出。",
+        points: [
+          "覆盖进程 / 端口 / 协议三段式健康探针校验",
+          "全链路自动掩码密码、令牌、私钥内容，杜绝敏感信息外泄",
+          "一键导出 HTML / Markdown / JSON 合规验收报告"
+        ]
+      },
+      intel: {
+        role: "外网情报源",
+        title: "公网权威情报实时同步",
+        file: "app/services/intel_sync.py · /api/intel/sync",
+        desc: "真实对接免 Key 公网权威漏洞源，针对 11 类核心基础软件生态实时拉取最新 CVE 与在野利用情报。",
+        points: [
+          "OSV.dev querybatch 实时解析受影响区间与官方修复版本",
+          "CISA KEV Feed 自动为命中 CVE 打标 kev_exploited=true",
+          "网络不可达时优雅降级，保留现有运行时库与种子库"
+        ]
+      },
+      collider: {
+        role: "外网选包引擎",
+        title: "外网离线碰撞与智能选包",
+        file: "app/services/downloader.py · /api/workshop/collide-sbom",
+        desc: "接收内网脱敏 SBOM 后在本地离线碰撞，按同 LTS 稳定分支与官方源优先级完成去重选包。",
+        points: [
+          "按 OS 发行版 + CPU 架构（aarch64 / x86_64）严格匹配防错装",
+          "二次反查目标版本无已知高危 CVE，自动补齐依赖包列表",
+          "离线源不可达时自动降级为标准结构制品清单"
+        ]
+      },
+      bundle: {
+        role: "方案二核心",
+        title: "二合一离线总包封装 (.zip)",
+        file: "app/services/downloader.py · /api/bundles/upload",
+        desc: "将最新漏洞库、碰撞明细与全部适配补丁及脚本封装为单个 all_in_one 压缩包，内网单次上传三步就绪。",
+        points: [
+          "内含 manifest.json（bundle_type: all_in_one）、vuln_db、collision_summary 与 SHA256SUMS",
+          "内网单次导入原子完成：① 验签升库 → ② 免连机重算 → ③ 补丁包配对",
+          "即刻可发起 Dry-Run 干跑与灰度平滑热修复"
+        ]
+      }
+    };
+
+    const inspRole = document.getElementById("inspRole");
+    const inspTitle = document.getElementById("inspTitle");
+    const inspFile = document.getElementById("inspFile");
+    const inspDesc = document.getElementById("inspDesc");
+    const inspPoints = document.getElementById("inspPoints");
+
+    function selectNode(id) {
+      const info = NODES[id];
+      if (!info) return;
+      document.querySelectorAll(".node-group").forEach((g) => {
+        g.classList.toggle("selected", g.dataset.node === id);
+      });
+      inspRole.textContent = info.role;
+      inspTitle.textContent = info.title;
+      inspFile.textContent = info.file;
+      inspDesc.textContent = info.desc;
+      inspPoints.innerHTML = info.points.map((p) => `<li>${p}</li>`).join("");
+    }
+
+    document.querySelectorAll(".node-group").forEach((g) => {
+      g.addEventListener("click", () => selectNode(g.dataset.node));
+      g.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          selectNode(g.dataset.node);
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-flow]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const flow = btn.dataset.flow;
+        document.querySelectorAll("[data-flow]").forEach((b) => b.classList.toggle("active", b === btn));
+        document.querySelectorAll("[data-flow-edge]").forEach((el) => {
+          const edge = el.getAttribute("data-flow-edge");
+          el.classList.toggle("flow-dimmed", flow !== "all" && edge !== flow);
+        });
+      });
+    });
+
+    const THEME_KEY = "opsshield_theme_v26";
+    const applyTheme = (t) => document.documentElement.setAttribute("data-theme", t);
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved === "light" || saved === "dark") applyTheme(saved);
+    } catch (_) {}
+
+    document.getElementById("btnArchTheme").addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      applyTheme(next);
+      try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+    });
+
+    if (window.self !== window.top) {
+      document.getElementById("btnBackApp").style.display = "none";
+    }
+
+    selectNode("hosts");
+  </script>
+</body>
+</html>
