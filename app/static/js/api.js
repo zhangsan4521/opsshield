@@ -33,18 +33,25 @@ window.OpsShield = window.OpsShield || {};
     return resp.text();
   };
 
+  const TOAST_ICONS = {
+    success: `<svg class="toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M8.5 12.2l2.4 2.4 4.8-5"/></svg>`,
+    warning: `<svg class="toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3L2.5 20h19L12 3z"/><path d="M12 9.5v4.5"/><path d="M12 17h.01"/></svg>`,
+    error: `<svg class="toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M15 9l-6 6M9 9l6 6"/></svg>`,
+    info: `<svg class="toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>`,
+  };
+
   ns.toast = function (message, type = "info") {
     const stack = document.getElementById("toastStack");
     if (!stack) return;
     const el = document.createElement("div");
     el.className = `toast ${type}`;
-    el.textContent = message;
+    el.innerHTML = `${TOAST_ICONS[type] || TOAST_ICONS.info}<span class="toast-msg">${ns.escapeHtml(message)}</span><span class="toast-progress" aria-hidden="true"></span>`;
     stack.appendChild(el);
     setTimeout(() => {
       el.style.opacity = "0";
-      el.style.transform = "translateY(8px)";
-      el.style.transition = "opacity 0.24s ease, transform 0.24s ease";
-      setTimeout(() => el.remove(), 260);
+      el.style.transform = "translate3d(0, 8px, 0) scale(0.98)";
+      el.style.transition = "opacity 180ms cubic-bezier(0.2, 0, 0, 1), transform 180ms cubic-bezier(0.2, 0, 0, 1)";
+      setTimeout(() => el.remove(), 200);
     }, 3600);
   };
 
@@ -93,35 +100,58 @@ window.OpsShield = window.OpsShield || {};
   };
 
   ns.openDrawer = function (title, subtitle, html) {
+    const backdrop = document.getElementById("drawerBackdrop");
+    const drawer = document.getElementById("detailDrawer");
+    if (ns.motion) ns.motion.cancelOverlayClose(backdrop, drawer);
     document.getElementById("drawerTitle").textContent = title;
     document.getElementById("drawerSubtitle").textContent = subtitle || "";
     const body = document.getElementById("drawerBody");
+    body.classList.remove("bars-revealed");
     body.innerHTML = html;
     ns.enhanceCodeBlocks(body);
-    document.getElementById("drawerBackdrop").classList.remove("hidden");
-    document.getElementById("detailDrawer").classList.remove("hidden");
-    document.getElementById("detailDrawer").setAttribute("aria-hidden", "false");
+    backdrop.classList.remove("hidden");
+    drawer.classList.remove("hidden");
+    drawer.setAttribute("aria-hidden", "false");
+    requestAnimationFrame(() => requestAnimationFrame(() => body.classList.add("bars-revealed")));
   };
 
   ns.closeDrawer = function () {
-    document.getElementById("drawerBackdrop").classList.add("hidden");
-    document.getElementById("detailDrawer").classList.add("hidden");
-    document.getElementById("detailDrawer").setAttribute("aria-hidden", "true");
+    const backdrop = document.getElementById("drawerBackdrop");
+    const drawer = document.getElementById("detailDrawer");
+    if (ns.motion) {
+      ns.motion.closeOverlaySmooth(backdrop, drawer, 160, () => {
+        if (drawer) drawer.setAttribute("aria-hidden", "true");
+      });
+      return;
+    }
+    backdrop.classList.add("hidden");
+    drawer.classList.add("hidden");
+    drawer.setAttribute("aria-hidden", "true");
   };
 
   ns.openModal = function (title, subtitle, bodyHtml, footerHtml = "") {
+    const backdrop = document.getElementById("modalBackdrop");
+    const card = document.getElementById("modalCard");
+    if (ns.motion) ns.motion.cancelOverlayClose(backdrop, card);
     document.getElementById("modalTitle").textContent = title;
     document.getElementById("modalSubtitle").textContent = subtitle || "";
     const body = document.getElementById("modalBody");
+    body.classList.remove("bars-revealed");
     body.innerHTML = bodyHtml;
     ns.enhanceCodeBlocks(body);
     document.getElementById("modalFooter").innerHTML =
       footerHtml || `<button class="btn" onclick="OpsShield.closeModal()">关闭</button>`;
-    document.getElementById("modalBackdrop").classList.remove("hidden");
+    backdrop.classList.remove("hidden");
+    requestAnimationFrame(() => requestAnimationFrame(() => body.classList.add("bars-revealed")));
   };
 
   ns.closeModal = function () {
-    document.getElementById("modalBackdrop").classList.add("hidden");
+    const backdrop = document.getElementById("modalBackdrop");
+    if (ns.motion) {
+      ns.motion.closeOverlaySmooth(backdrop, null, 150);
+      return;
+    }
+    backdrop.classList.add("hidden");
   };
 
   ns.cvssMeter = function (score, severity) {

@@ -105,7 +105,7 @@ window.OpsShield = window.OpsShield || {};
                   <span>同时直接投递到本机离线制品库（同机联调快捷选项）</span>
                 </label>
               </div>
-              <button class="btn btn-primary" id="btnBuildAllInOne">一键构建《二合一离线升级总包》(.zip)</button>
+              <button class="btn btn-primary btn-shimmer" id="btnBuildAllInOne">一键构建《二合一离线升级总包》(.zip)</button>
             </div>
           </div>
         </div>
@@ -319,19 +319,19 @@ window.OpsShield = window.OpsShield || {};
     `;
 
     el.innerHTML = `
-      <div class="view-header">
+      <div class="view-header" data-stagger="0">
         <div class="view-header-copy">
           <h1 class="view-title">联网备包与漏洞情报工坊</h1>
           <p class="view-desc">同步 OSV.dev 与 CISA KEV 权威漏洞源；导出离线漏洞库，或基于脱敏 SBOM 一趟流构建二合一总包。</p>
         </div>
         <div class="view-actions">
           <a class="btn" href="/api/intel/vulndb/export">下载离线漏洞库（方案一）</a>
-          <button class="btn btn-primary" id="btnLiveIntelSync">同步最新公网 CVE</button>
+          <button class="btn btn-primary btn-shimmer" id="btnLiveIntelSync">同步最新公网 CVE</button>
         </div>
       </div>
 
       <!-- Public CVE Intelligence Sync Console (Unified Metric Strip) -->
-      <section class="intel-console">
+      <section class="intel-console has-border-beam beam-cyan" data-stagger="1">
         <div class="intel-console-top">
           <div class="intel-console-title">
             <span class="dot-live"></span>
@@ -364,7 +364,7 @@ window.OpsShield = window.OpsShield || {};
       </section>
 
       <!-- Three Concise Single-Line Segmented Tabs -->
-      <div class="workshop-tabs" role="tablist">
+      <div class="workshop-tabs" data-stagger="2" role="tablist">
         <button class="workshop-tab ${ns.workshopTab === "plan2" ? "active" : ""}" data-wtab="plan2" role="tab" aria-selected="${ns.workshopTab === "plan2"}">
           <span class="pill pill-safe">推荐</span>
           <span>方案二 · SBOM 一趟流（二合一总包）</span>
@@ -377,16 +377,21 @@ window.OpsShield = window.OpsShield || {};
         </button>
       </div>
 
-      <div id="workshopTabBody">
+      <div id="workshopTabBody" data-stagger="3">
         ${ns.workshopTab === "plan2" ? renderPlan2Tab() : ns.workshopTab === "plan1" ? renderPlan1Tab() : renderManualTab()}
       </div>
     `;
 
-    // Tab switcher
+    // Tab switcher with gliding indicator
+    const wTabs = el.querySelector(".workshop-tabs");
+    if (ns.motion && wTabs) {
+      ns.motion.attachSlidingIndicator(wTabs, ".workshop-tab", ".workshop-tab.active", { orientation: "horizontal" });
+    }
     el.querySelectorAll("[data-wtab]").forEach((btn) => {
       btn.onclick = () => {
         ns.workshopTab = btn.dataset.wtab;
         ns.renderWorkshop();
+        if (ns.motion) ns.motion.choreographView(el);
       };
     });
 
@@ -666,7 +671,7 @@ window.OpsShield = window.OpsShield || {};
       : "";
 
     el.innerHTML = `
-      <div class="view-header">
+      <div class="view-header" data-stagger="0">
         <div class="view-header-copy">
           <h1 class="view-title">离线平滑热修复</h1>
           <p class="view-desc">单次导入二合一总包自动升库、重算与配对，按 L1–L4 策略干跑预演、灰度热切与一键回滚。</p>
@@ -675,14 +680,14 @@ window.OpsShield = window.OpsShield || {};
           <button class="btn" id="btnDryRun">干跑预演</button>
           <button class="btn" id="btnSimProbeFail" title="演示业务探针异常时如何秒级自动回滚保护业务">探针失败演练</button>
           <button class="btn btn-emerald" id="btnRunCanary">单机灰度</button>
-          <button class="btn btn-primary" id="btnRunBatch">全量热修复</button>
+          <button class="btn btn-primary btn-shimmer" id="btnRunBatch">全量热修复</button>
         </div>
       </div>
 
       ${allInOneBannerHtml}
 
       <!-- L1-L4 Tiered Strategy Lanes -->
-      <section class="lane-grid">
+      <section class="lane-grid" data-stagger="1">
         <div class="lane-card L1">
           <div class="lane-title"><span>L1 真热修复</span><span class="pill pill-L1">${levelCnt.L1} 项</span></div>
           <div class="lane-desc">Nginx USR2 零断流热切 · OpenSSH 保活 + 300s 防失联看门狗 · 内存旧 libssl.so 优雅 reload。</div>
@@ -702,7 +707,7 @@ window.OpsShield = window.OpsShield || {};
       </section>
 
       <!-- Offline Artifact Vault + Upload Dropzone -->
-      <div class="panel" style="margin-bottom:18px;">
+      <div class="panel" data-stagger="2" style="margin-bottom:18px;">
         <div class="panel-header">
           <h2 class="panel-title">离线制品库 (${bundles.length} 份已验签升级包)</h2>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -771,7 +776,7 @@ window.OpsShield = window.OpsShield || {};
       </div>
 
       <!-- Select Open Findings to Orchestrate -->
-      <div class="panel" style="margin-bottom:18px;">
+      <div class="panel" data-stagger="3" style="margin-bottom:18px;">
         <div class="panel-header">
           <h2 class="panel-title">待修复任务编排列表 (${findings.length} 项待处置)</h2>
           <label style="font-size:12.5px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
@@ -970,7 +975,7 @@ window.OpsShield = window.OpsShield || {};
                   ? `<span class="pill pill-blue">执行中...</span>`
                   : `<span class="pill pill-neutral">等待中</span>`;
               return `
-              <div class="pipeline-step ${cls}">
+              <div class="pipeline-step ${cls} ${idx <= revealedCount ? "pipeline-step-enter" : ""}">
                 <div class="pipeline-index">${st.step}</div>
                 <div style="flex:1;min-width:0;">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
@@ -1068,7 +1073,7 @@ window.OpsShield = window.OpsShield || {};
     const [{ snapshots }, { logs }] = await Promise.all([ns.api("/api/snapshots"), ns.api("/api/audit")]);
 
     el.innerHTML = `
-      <div class="view-header">
+      <div class="view-header" data-stagger="0">
         <div class="view-header-copy">
           <h1 class="view-title">回滚快照与审计报告中心</h1>
           <p class="view-desc">完整留存每次热修复前后版本快照与健康探针记录，支持秒级一键回滚及多格式合规验收报告导出。</p>
@@ -1076,11 +1081,11 @@ window.OpsShield = window.OpsShield || {};
         <div class="view-actions">
           <a class="btn" href="/api/reports/export?fmt=json">导出 JSON 报告</a>
           <a class="btn" href="/api/reports/export?fmt=md">导出 Markdown 报告</a>
-          <a class="btn btn-primary" href="/api/reports/export?fmt=html">导出 HTML 验收报告</a>
+          <a class="btn btn-primary btn-shimmer" href="/api/reports/export?fmt=html">导出 HTML 验收报告</a>
         </div>
       </div>
 
-      <div class="panel" style="margin-bottom:18px;">
+      <div class="panel" data-stagger="1" style="margin-bottom:18px;">
         <div class="panel-header">
           <h2 class="panel-title">变更回滚快照 (${snapshots.length})</h2>
           <span class="text-xs text-muted">点击「一键回滚」可将组件安全恢复至升级前快照版本并自动刷新漏洞状态</span>
@@ -1139,7 +1144,7 @@ window.OpsShield = window.OpsShield || {};
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-stagger="2">
         <div class="panel-header"><h2 class="panel-title">全链路脱敏审计日志 (${logs.length})</h2></div>
         <div class="table-wrap">
           <table class="data-table">

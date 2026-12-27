@@ -16,30 +16,12 @@ window.OpsShield = window.OpsShield || {};
   };
 
   /* -------------------------------------------------------------------------
-   * Smooth Animated Telemetry Counters
+   * Smooth Animated Telemetry Counters (delegates to motion.js engine)
    * ------------------------------------------------------------------------- */
   ns.animateCounters = function (root = document) {
-    if (!root || !root.querySelectorAll) return;
-    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    root.querySelectorAll("[data-count]").forEach((el) => {
-      const target = Number(el.dataset.count);
-      const decimals = Number(el.dataset.decimals || 0);
-      if (!Number.isFinite(target)) return;
-      if (reduced || target === 0) {
-        el.textContent = decimals > 0 ? target.toFixed(decimals) : String(Math.round(target));
-        return;
-      }
-      const duration = 380;
-      const start = performance.now();
-      const step = (now) => {
-        const p = Math.min(1, (now - start) / duration);
-        const eased = 1 - Math.pow(1 - p, 3);
-        const val = target * eased;
-        el.textContent = decimals > 0 ? val.toFixed(decimals) : String(Math.round(val));
-        if (p < 1) requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
-    });
+    if (ns.motion && typeof ns.motion.animateCounters === "function") {
+      ns.motion.animateCounters(root);
+    }
   };
 
   /* -------------------------------------------------------------------------
@@ -201,6 +183,8 @@ window.OpsShield = window.OpsShield || {};
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
     });
+    const switcher = document.querySelector(".mode-switcher");
+    if (ns.motion && switcher) ns.motion.updateSlidingIndicator(switcher);
   };
 
   ns.navigate = async function (view) {
@@ -211,17 +195,26 @@ window.OpsShield = window.OpsShield || {};
     document.querySelectorAll(".nav-item").forEach((item) => {
       item.classList.toggle("active", item.dataset.view === view);
     });
+    const navList = document.querySelector(".nav-list");
+    if (ns.motion && navList) ns.motion.updateSlidingIndicator(navList);
+
     const container = document.getElementById("viewContainer");
-    container.innerHTML = `<div class="loading-state">正在加载空间遥测视图...</div>`;
+    if (ns.motion) ns.motion.setScanningState(true);
     try {
       await VIEW_RENDERERS[view]();
-      container.classList.remove("view-enter");
-      void container.offsetWidth;
-      container.classList.add("view-enter");
-      ns.animateCounters(container);
+      if (ns.motion) {
+        ns.motion.choreographView(container);
+      } else {
+        container.classList.remove("view-enter");
+        void container.offsetWidth;
+        container.classList.add("view-enter");
+        ns.animateCounters(container);
+      }
       ns.enhanceCodeBlocks(container);
     } catch (e) {
       container.innerHTML = `<div class="alert-strip danger">加载视图失败：${ns.escapeHtml(e.message)}</div>`;
+    } finally {
+      if (ns.motion) setTimeout(() => ns.motion.setScanningState(false), 180);
     }
   };
 
@@ -246,14 +239,18 @@ window.OpsShield = window.OpsShield || {};
 
   function toggleTheme() {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    document.documentElement.classList.add("theme-switching");
-    applyTheme(next);
-    // Force style flush then restore transitions on next frame (better-motion)
-    void document.documentElement.offsetHeight;
-    requestAnimationFrame(() => {
-      document.documentElement.classList.remove("theme-switching");
-    });
-    ns.toast(next === "dark" ? "已切换至「曜石碳黑」外观" : "已切换至「精密冷白」外观", "info");
+    const triggerEl = document.getElementById("btnThemeToggle");
+    if (ns.motion && typeof ns.motion.transitionTheme === "function") {
+      ns.motion.transitionTheme(next, triggerEl, applyTheme);
+    } else {
+      document.documentElement.classList.add("theme-switching");
+      applyTheme(next);
+      void document.documentElement.offsetHeight;
+      requestAnimationFrame(() => {
+        document.documentElement.classList.remove("theme-switching");
+      });
+    }
+    ns.toast(next === "dark" ? "已切换至「曜石碳黑」外观" : "已切换至「钛金冷白」外观", "info");
   }
 
   ns.openArchModal = function () {
@@ -262,7 +259,7 @@ window.OpsShield = window.OpsShield || {};
     ns.openModal(
       "OpsShield 御盾 · 交互式跨网安全架构图",
       "点击任意模块检视对应源码、数据契约与安全红线；可切换方案一 / 方案二数据流向",
-      `<iframe class="arch-iframe" src="/static/architecture.html?v=20261226-6" title="OpsShield 交互式架构拓扑"></iframe>`,
+      `<iframe class="arch-iframe" src="/static/architecture.html?v=20261227-1" title="OpsShield 交互式架构拓扑"></iframe>`,
       `<a class="btn btn-sm" href="/static/architecture.html" target="_blank" rel="noopener">新标签页打开</a>
        <button class="btn btn-sm btn-primary" onclick="OpsShield.closeModal()">关闭</button>`
     );
@@ -270,9 +267,14 @@ window.OpsShield = window.OpsShield || {};
 
   const origCloseModal = ns.closeModal;
   ns.closeModal = function () {
-    const modalCard = document.getElementById("modalCard");
-    if (modalCard) modalCard.classList.remove("modal-arch");
     origCloseModal();
+    setTimeout(() => {
+      const modalCard = document.getElementById("modalCard");
+      const backdrop = document.getElementById("modalBackdrop");
+      if (modalCard && backdrop && backdrop.classList.contains("hidden")) {
+        modalCard.classList.remove("modal-arch");
+      }
+    }, 170);
   };
 
   ns.jumpToScannerFilter = function (filter) {
@@ -341,6 +343,7 @@ window.OpsShield = window.OpsShield || {};
     const backdrop = document.getElementById("cmdBackdrop");
     const input = document.getElementById("cmdInput");
     if (!backdrop || !input) return;
+    if (ns.motion) ns.motion.cancelOverlayClose(backdrop, null);
     cmdFiltered = [...COMMANDS];
     cmdActiveIdx = 0;
     input.value = "";
@@ -351,35 +354,30 @@ window.OpsShield = window.OpsShield || {};
 
   ns.closeCmdPalette = function () {
     const backdrop = document.getElementById("cmdBackdrop");
-    if (backdrop) backdrop.classList.add("hidden");
+    if (!backdrop) return;
+    if (ns.motion) {
+      ns.motion.closeOverlaySmooth(backdrop, null, 140);
+    } else {
+      backdrop.classList.add("hidden");
+    }
   };
 
-  /* -------------------------------------------------------------------------
-   * Cursor-Tracking Specular Spotlight (rAF-throttled)
-   * ------------------------------------------------------------------------- */
   function setupSpotlight() {
-    let rafId = 0;
-    let lastEvent = null;
-    const SELECTOR = ".bento-card, .panel, .os-tile, .lane-card, .path-card, .rail-step";
-    document.addEventListener("pointermove", (ev) => {
-      lastEvent = ev;
-      if (rafId) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = 0;
-        const target = lastEvent && lastEvent.target && lastEvent.target.closest ? lastEvent.target.closest(SELECTOR) : null;
-        if (!target) return;
-        const rect = target.getBoundingClientRect();
-        target.style.setProperty("--mx", `${lastEvent.clientX - rect.left}px`);
-        target.style.setProperty("--my", `${lastEvent.clientY - rect.top}px`);
-      });
-    }, { passive: true });
+    if (ns.motion && typeof ns.motion.initSpotlightBorders === "function") {
+      ns.motion.initSpotlightBorders();
+    }
   }
 
   function init() {
-    // Restore saved theme (default: 2026 Obsidian Dark flagship)
+    // Restore saved theme (default: Obsidian Carbon Dark flagship)
     const savedTheme = localStorage.getItem(THEME_KEY) || "dark";
     applyTheme(savedTheme);
     setupSpotlight();
+    if (ns.motion) {
+      ns.motion.initAmbientCanvas(document.getElementById("ambientCanvas"));
+      ns.motion.attachSlidingIndicator(document.querySelector(".mode-switcher"), ".mode-btn", ".mode-btn.active", { orientation: "horizontal" });
+      ns.motion.attachSlidingIndicator(document.querySelector(".nav-list"), ".nav-item", ".nav-item.active", { orientation: "vertical" });
+    }
 
     document.getElementById("btnThemeToggle").onclick = toggleTheme;
     document.getElementById("brandHome").onclick = () => ns.navigate("dashboard");
@@ -439,6 +437,7 @@ window.OpsShield = window.OpsShield || {};
     document.getElementById("btnQuickScan").onclick = async () => {
       const btn = document.getElementById("btnQuickScan");
       btn.disabled = true;
+      if (ns.motion) ns.motion.setScanningState(true);
       try {
         const res = await ns.api("/api/scan", { method: "POST", body: {} });
         ns.toast(`全量只读扫描完成：待修 ${res.open_vulns} 项 · Backport 免升 ${res.backport_safe} 项 · 内存旧库 ${res.stale_memory_so} 项`, "success");
@@ -448,6 +447,7 @@ window.OpsShield = window.OpsShield || {};
         ns.toast(e.message, "error");
       } finally {
         btn.disabled = false;
+        if (ns.motion) ns.motion.setScanningState(false);
       }
     };
 

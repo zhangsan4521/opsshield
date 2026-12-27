@@ -36,7 +36,7 @@ window.OpsShield = window.OpsShield || {};
     const medPct = Math.round(((k.medium || 0) / threatTotal) * 100);
     const bpPct = Math.max(0, 100 - critPct - highPct - medPct);
 
-    const ringRadius = 23;
+    const ringRadius = 25;
     const ringCirc = 2 * Math.PI * ringRadius;
     const ringOffset = ringCirc * (1 - Math.max(0, Math.min(100, Number(k.smooth_repair_rate || 0))) / 100);
 
@@ -46,21 +46,21 @@ window.OpsShield = window.OpsShield || {};
     const catVer = (data.intel && data.intel.catalog_version) || "基线";
 
     el.innerHTML = `
-      <div class="view-header">
+      <div class="view-header" data-stagger="0">
         <div class="view-header-copy">
           <h1 class="view-title">安全态势总览</h1>
           <p class="view-desc">内网离线域基线 ${esc(catVer)} · 多架构风险评估、Backport 免误报与 L1–L4 平滑热修复闭环。</p>
         </div>
         <div class="view-actions">
           <button class="btn" id="dashExportManifest">导出需求清单</button>
-          <button class="btn btn-primary" id="dashGoWorkshop">联网备包工坊</button>
+          <button class="btn btn-primary btn-shimmer" id="dashGoWorkshop">联网备包工坊</button>
         </div>
       </div>
 
-      <!-- Taste Skill Asymmetric 3-Chamber Bento Telemetry Grid -->
-      <section class="bento-hero-grid" aria-label="核心遥测指标">
+      <!-- Asymmetric 3-Chamber Bento Telemetry Grid with Orbital Border Beam -->
+      <section class="bento-hero-grid" data-stagger="1" aria-label="核心遥测指标">
         <!-- Chamber 1 (Primary Focus): Threat Spectrum & Actionable Chips -->
-        <div class="bento-card ${k.open_vulns > 0 ? "bento-threat" : ""}">
+        <div class="bento-card has-border-beam ${k.open_vulns > 0 ? "bento-threat beam-threat" : "beam-safe"}">
           <div class="kpi-top">
             <span>待处置威胁光谱</span>
             ${k.stale_memory_so > 0 ? `<button type="button" class="kpi-chip-btn" onclick="OpsShield.jumpToScannerFilter('stale')"><span class="pill pill-warning">${k.stale_memory_so} 内存旧库</span></button>` : ""}
@@ -84,7 +84,7 @@ window.OpsShield = window.OpsShield || {};
           </div>
         </div>
 
-        <!-- Chamber 2: Smooth Hot-Patch Coverage Ring Gauge -->
+        <!-- Chamber 2: Smooth Hot-Patch Coverage Instrumented Ring Gauge -->
         <div class="bento-card">
           <div class="kpi-top"><span>平滑热修覆盖率</span><span class="kpi-meta-tag tag-safe">L1 / L2</span></div>
           <div class="bento-ring-row">
@@ -92,10 +92,20 @@ window.OpsShield = window.OpsShield || {};
               <div class="kpi-val" style="margin:2px 0 4px;"><span data-count="${k.smooth_repair_rate}" data-decimals="1">${k.smooth_repair_rate}</span><span class="kpi-unit">%</span></div>
               <div class="kpi-foot"><span>零中断 ${k.l1_l2_count} / ${k.actionable_total} 项</span></div>
             </div>
-            <svg class="ring-gauge" viewBox="0 0 60 60" aria-hidden="true">
-              <circle class="ring-track" cx="30" cy="30" r="${ringRadius}" />
-              <circle class="ring-progress" cx="30" cy="30" r="${ringRadius}"
-                stroke-dasharray="${ringCirc.toFixed(2)}" stroke-dashoffset="${ringOffset.toFixed(2)}" />
+            <svg class="ring-gauge" viewBox="0 0 68 68" aria-hidden="true">
+              <defs>
+                <linearGradient id="ringGradEmerald" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#34D399" />
+                  <stop offset="100%" stop-color="#06B6D4" />
+                </linearGradient>
+              </defs>
+              <circle class="ring-ticks" cx="34" cy="34" r="31" />
+              <circle class="ring-track" cx="34" cy="34" r="${ringRadius}" />
+              <circle class="ring-progress" cx="34" cy="34" r="${ringRadius}"
+                stroke="url(#ringGradEmerald)"
+                stroke-dasharray="${ringCirc.toFixed(2)}"
+                stroke-dashoffset="${ringCirc.toFixed(2)}"
+                data-target-offset="${ringOffset.toFixed(2)}" />
             </svg>
           </div>
           <div class="kpi-foot"><span>L4 静默预装待维护窗重启 ${k.pending_reboot_count} 项</span></div>
@@ -129,12 +139,13 @@ window.OpsShield = window.OpsShield || {};
         </div>
       </section>
 
-      <!-- Archify Embedded Interactive Cross-Network Topology -->
-      <section class="archify-panel" aria-label="跨网隔离摆渡与平滑热修交互式拓扑">
+      <!-- Photonic Embedded Interactive Cross-Network Topology -->
+      <section class="archify-panel has-border-beam beam-cyan" data-stagger="2" aria-label="跨网隔离摆渡与平滑热修交互式拓扑">
         <div class="archify-head">
           <div class="archify-title-wrap">
+            <span class="dot-live"></span>
             <span class="archify-title">跨网隔离摆渡与平滑热修拓扑</span>
-            <span class="kpi-meta-tag">可点击节点跳转</span>
+            <span class="kpi-meta-tag">点击节点直达工作台</span>
           </div>
           <div class="archify-controls">
             <div class="arch-seg" role="tablist" aria-label="拓扑数据流向筛选">
@@ -147,45 +158,63 @@ window.OpsShield = window.OpsShield || {};
         </div>
         <div class="arch-canvas">
           <button type="button" class="arch-node" onclick="OpsShield.navigate('assets')" title="点击进入多架构资产中心">
-            <span class="arch-node-zone">隔离内网域</span>
+            <div class="arch-node-top">
+              <span class="arch-node-zone">隔离内网域</span>
+              <span class="arch-node-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="6" rx="1.5"/><rect x="2" y="14" width="20" height="6" rx="1.5"/></svg></span>
+            </div>
             <span class="arch-node-name">多架构目标资产</span>
             <span class="arch-node-meta">${wf.step1_hosts_scanned} 台在线 · ARM/x86</span>
           </button>
 
-          <svg class="arch-link-svg" viewBox="0 0 74 46" aria-hidden="true">
-            <path class="arch-wire wire-base" d="M 4 23 L 68 23" />
-            <path class="arch-wire wire-p1" data-wire="plan1" d="M 4 16 L 68 16" />
-            <path class="arch-wire wire-p2" data-wire="plan2" d="M 4 30 L 68 30" />
-            <text x="37" y="10" text-anchor="middle" class="arch-gap-label">只读采集</text>
+          <svg class="arch-link-svg" viewBox="0 0 82 50" aria-hidden="true">
+            <path class="arch-wire wire-track" d="M 2 25 L 80 25" />
+            <path id="wire1p1" class="arch-wire wire-p1" data-wire="plan1" d="M 2 18 L 80 18" />
+            <path id="wire1p2" class="arch-wire wire-p2" data-wire="plan2" d="M 2 32 L 80 32" />
+            <circle r="2.6" class="arch-packet p1" data-wire="plan1"><animateMotion dur="2.2s" repeatCount="indefinite" path="M 2 18 L 80 18" /></circle>
+            <circle r="2.6" class="arch-packet p2" data-wire="plan2"><animateMotion dur="2.6s" begin="0.8s" repeatCount="indefinite" path="M 2 32 L 80 32" /></circle>
+            <text x="41" y="10" text-anchor="middle" class="arch-gap-label">只读采集</text>
           </svg>
 
           <button type="button" class="arch-node" onclick="OpsShield.navigate('scanner')" title="点击进入漏洞扫描与 SBOM 导出">
-            <span class="arch-node-zone">隔离内网域</span>
+            <div class="arch-node-top">
+              <span class="arch-node-zone">隔离内网域</span>
+              <span class="arch-node-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+            </div>
             <span class="arch-node-name">漏洞扫描与 SBOM 底账</span>
             <span class="arch-node-meta">${wf.step1_open_findings} 待修 · ${wf.step2_manifest_groups} 组需求</span>
           </button>
 
-          <svg class="arch-link-svg" viewBox="0 0 74 46" aria-hidden="true">
-            <line x1="37" y1="2" x2="37" y2="44" stroke="var(--amber)" stroke-width="1" stroke-dasharray="3 3" opacity="0.65" />
-            <path class="arch-wire wire-p2" data-wire="plan2" d="M 4 16 C 28 16, 46 16, 70 16" />
-            <path class="arch-wire wire-p1" data-wire="plan1" d="M 70 30 C 46 30, 28 30, 4 30" />
-            <text x="37" y="9" text-anchor="middle" class="arch-gap-label">网闸 SHA256</text>
+          <svg class="arch-link-svg" viewBox="0 0 82 50" aria-hidden="true">
+            <line x1="41" y1="2" x2="41" y2="48" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.72" />
+            <path class="arch-wire wire-p2" data-wire="plan2" d="M 2 18 C 30 18, 52 18, 80 18" />
+            <path class="arch-wire wire-p1" data-wire="plan1" d="M 80 32 C 52 32, 30 32, 2 32" />
+            <circle r="2.6" class="arch-packet p2" data-wire="plan2"><animateMotion dur="2.4s" repeatCount="indefinite" path="M 2 18 L 80 18" /></circle>
+            <circle r="2.6" class="arch-packet p1" data-wire="plan1"><animateMotion dur="2.4s" begin="1.1s" repeatCount="indefinite" path="M 80 32 L 2 32" /></circle>
+            <text x="41" y="9" text-anchor="middle" class="arch-gap-label">网闸 SHA256</text>
           </svg>
 
           <button type="button" class="arch-node zone-ext" onclick="OpsShield.navigate('workshop')" title="点击进入外网备包工坊">
-            <span class="arch-node-zone">外网备包域</span>
+            <div class="arch-node-top">
+              <span class="arch-node-zone">外网备包域</span>
+              <span class="arch-node-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg></span>
+            </div>
             <span class="arch-node-name">OSV + KEV 智能备包</span>
             <span class="arch-node-meta">${wf.step3_bundles_ready} 份就绪离线包</span>
           </button>
 
-          <svg class="arch-link-svg" viewBox="0 0 74 46" aria-hidden="true">
-            <path class="arch-wire wire-p1" data-wire="plan1" d="M 4 16 L 68 16" />
-            <path class="arch-wire wire-p2" data-wire="plan2" d="M 4 30 L 68 30" />
-            <text x="37" y="10" text-anchor="middle" class="arch-gap-label">验签导入</text>
+          <svg class="arch-link-svg" viewBox="0 0 82 50" aria-hidden="true">
+            <path class="arch-wire wire-p1" data-wire="plan1" d="M 2 18 L 80 18" />
+            <path class="arch-wire wire-p2" data-wire="plan2" d="M 2 32 L 80 32" />
+            <circle r="2.6" class="arch-packet p1" data-wire="plan1"><animateMotion dur="2.3s" begin="0.4s" repeatCount="indefinite" path="M 2 18 L 80 18" /></circle>
+            <circle r="2.6" class="arch-packet p2" data-wire="plan2"><animateMotion dur="2.5s" repeatCount="indefinite" path="M 2 32 L 80 32" /></circle>
+            <text x="41" y="10" text-anchor="middle" class="arch-gap-label">验签导入</text>
           </svg>
 
           <button type="button" class="arch-node zone-safe" onclick="OpsShield.navigate('patcher')" title="点击进入离线平滑热修复流水线">
-            <span class="arch-node-zone">执行与灾备</span>
+            <div class="arch-node-top">
+              <span class="arch-node-zone">执行与灾备</span>
+              <span class="arch-node-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+            </div>
             <span class="arch-node-name">L1–L4 零重启热修</span>
             <span class="arch-node-meta">${wf.step4_patched_or_staged} 已处置 · ${wf.step4_snapshots} 快照</span>
           </button>
@@ -193,7 +222,7 @@ window.OpsShield = window.OpsShield || {};
       </section>
 
       <!-- 5-Node OS Telemetry Matrix -->
-      <section class="os-matrix" aria-label="操作系统分布">
+      <section class="os-matrix" data-stagger="3" aria-label="操作系统分布">
         ${data.os_matrix
           .map((os) => {
             const fillPct = os.open_vulns > 0 ? Math.max(12, Math.round((os.open_vulns / maxOsVulns) * 100)) : 100;
@@ -217,7 +246,7 @@ window.OpsShield = window.OpsShield || {};
       </section>
 
       <!-- Primary Stage: Top Priority Vulns + Recent Audit Feed -->
-      <section class="grid-2-1">
+      <section class="grid-2-1" data-stagger="4">
         <div class="panel">
           <div class="panel-header">
             <h2 class="panel-title">高优待处置漏洞 <span class="text-xs text-muted fw-400">· 点击任意行透视详情</span></h2>
@@ -314,10 +343,15 @@ window.OpsShield = window.OpsShield || {};
     };
     const openArchBtn = document.getElementById("btnOpenArchModal");
     if (openArchBtn) openArchBtn.onclick = () => ns.openArchModal();
+    const archSeg = el.querySelector(".arch-seg");
+    if (ns.motion && archSeg) {
+      ns.motion.attachSlidingIndicator(archSeg, ".arch-seg-btn", ".arch-seg-btn.active", { orientation: "horizontal" });
+    }
     el.querySelectorAll("[data-arch-flow]").forEach((btn) => {
       btn.onclick = () => {
         const flow = btn.dataset.archFlow;
         el.querySelectorAll("[data-arch-flow]").forEach((b) => b.classList.toggle("active", b === btn));
+        if (ns.motion && archSeg) ns.motion.updateSlidingIndicator(archSeg);
         el.querySelectorAll("[data-wire]").forEach((w) => {
           w.classList.toggle("dimmed", flow !== "all" && w.dataset.wire !== flow);
         });
@@ -336,18 +370,18 @@ window.OpsShield = window.OpsShield || {};
     const filtered = assetArchFilter === "all" ? hosts : hosts.filter((h) => h.arch === assetArchFilter);
 
     el.innerHTML = `
-      <div class="view-header">
+      <div class="view-header" data-stagger="0">
         <div class="view-header-copy">
           <h1 class="view-title">多架构主机资产中心</h1>
           <p class="view-desc">统一纳管银河麒麟 V10（服务器 RPM / 桌面 DEB）、Ubuntu、CentOS/Rocky 及 Windows Server，支持 SSH/WinRM/本机只读自检与演练节点。</p>
         </div>
         <div class="view-actions">
           <button class="btn" id="btnAddLocalHost">添加本机只读自检节点</button>
-          <button class="btn btn-primary" id="btnOpenAddHost">新增纳管主机</button>
+          <button class="btn btn-primary btn-shimmer" id="btnOpenAddHost">新增纳管主机</button>
         </div>
       </div>
 
-      <div class="toolbar">
+      <div class="toolbar" data-stagger="1">
         <div class="filter-pills">
           <button class="filter-pill ${assetArchFilter === "all" ? "active" : ""}" data-arch="all">全部架构 (${hosts.length})</button>
           <button class="filter-pill ${assetArchFilter === "aarch64" ? "active" : ""}" data-arch="aarch64">ARM64 / aarch64 (${hosts.filter((h) => h.arch === "aarch64").length})</button>
@@ -356,7 +390,7 @@ window.OpsShield = window.OpsShield || {};
         <span class="text-xs text-muted">点击任意主机行展开右侧指纹、已装组件与快照抽屉（密码/私钥全脱敏显示）</span>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-stagger="2">
         <div class="table-wrap">
           <table class="data-table">
             <thead>
@@ -770,19 +804,19 @@ window.OpsShield = window.OpsShield || {};
       : "";
 
     el.innerHTML = `
-      <div class="view-header">
+      <div class="view-header" data-stagger="0">
         <div class="view-header-copy">
           <h1 class="view-title">漏洞扫描与离线清单</h1>
           <p class="view-desc">100% 只读采集并持久化软件底账，支持方案一免连机重算与方案二脱敏 SBOM 导出。</p>
         </div>
         <div class="view-actions">
           <button class="btn" id="btnPreviewManifest">导出需求清单</button>
-          <button class="btn btn-primary" id="btnRunSelectedScan">全量连机扫描</button>
+          <button class="btn btn-primary btn-shimmer" id="btnRunSelectedScan">全量连机扫描</button>
         </div>
       </div>
 
       <!-- Dual Offline Discovery Paths -->
-      <section class="dual-path-bar">
+      <section class="dual-path-bar" data-stagger="1">
         <div class="path-card path-plan1">
           <div class="path-card-copy">
             <div class="path-card-head">
@@ -818,7 +852,7 @@ window.OpsShield = window.OpsShield || {};
       ${reevalHtml}
 
       <!-- Target Host Selection Strip -->
-      <div class="host-scope-strip">
+      <div class="host-scope-strip" data-stagger="2">
         <div class="host-scope-list">
           <span class="text-xs fw-600 text-muted">扫描范围</span>
           ${hosts
@@ -837,7 +871,7 @@ window.OpsShield = window.OpsShield || {};
         </span>
       </div>
 
-      <div class="toolbar">
+      <div class="toolbar" data-stagger="3">
         <div class="filter-pills">
           <button class="filter-pill ${scanFilter === "all" ? "active" : ""}" data-sf="all">全部 (${findings.length})</button>
           <button class="filter-pill ${scanFilter === "open" ? "active" : ""}" data-sf="open">待修 (${openCnt})</button>
@@ -850,7 +884,7 @@ window.OpsShield = window.OpsShield || {};
         <button class="btn btn-sm btn-primary" onclick="OpsShield.navigate('patcher')">送入热修复流水线</button>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-stagger="4">
         <div class="table-wrap">
           <table class="data-table scanner-table">
             <thead>
