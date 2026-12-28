@@ -102,10 +102,35 @@ window.OpsShield = window.OpsShield || {};
         </div>
       </section>
 
-      <section class="wave-grid" data-stagger="1" aria-label="智能修复波次计划">
+      <section class="mission-steps-ribbon" data-stagger="1" aria-label="三步使用流程">
+        <button type="button" class="mission-step-btn" onclick="OpsShield.navigate('assets')">
+          <span class="mission-step-num mono">1</span>
+          <span class="mission-step-copy"><strong>确认主机与扫描</strong><small>只读采集系统与软件版本</small></span>
+        </button>
+        <span class="mission-step-sep" aria-hidden="true">→</span>
+        <button type="button" class="mission-step-btn is-focus" onclick="OpsShield.navigate('patcher')">
+          <span class="mission-step-num mono">2</span>
+          <span class="mission-step-copy"><strong>按主机勾选修复</strong><small>优先处理「无感热修」零中断项</small></span>
+        </button>
+        <span class="mission-step-sep" aria-hidden="true">→</span>
+        <button type="button" class="mission-step-btn" onclick="OpsShield.patcherTab='done'; OpsShield.navigate('patcher')">
+          <span class="mission-step-num mono">3</span>
+          <span class="mission-step-copy"><strong>一键验真与归档</strong><small>4 项探针留痕，随时可回滚</small></span>
+        </button>
+      </section>
+
+      <section class="wave-grid" data-stagger="2" aria-label="智能修复波次计划">
         ${waves
           .map((w) => {
             const isPrimary = w.id === primaryWaveId && w.count > 0;
+            const friendlyCode =
+              w.id === "wave_1" ? "第一批 · 立刻无感修复"
+              : w.id === "wave_2" ? "第二批 · 逐台滚动修复"
+              : "第三批 · 维护窗人工重启";
+            const friendlyBadge =
+              w.id === "wave_1" ? "中断 0 秒"
+              : w.id === "wave_2" ? "逐台切换"
+              : "不自动重启";
             const footMetric =
               w.id === "wave_3"
                 ? esc(w.eta_label)
@@ -115,14 +140,14 @@ window.OpsShield = window.OpsShield || {};
             return `
             <button type="button" class="wave-card ${isPrimary ? "is-primary" : ""}" data-wave-open="${esc(w.id)}">
               <div class="wave-card-top">
-                <span class="wave-card-code">${esc(w.code)}</span>
-                <span class="wave-card-pill tone-${esc(w.tone)}"><span class="dot"></span>${esc(w.badge)}</span>
+                <span class="wave-card-code">${friendlyCode}</span>
+                <span class="wave-card-pill tone-${esc(w.tone)}"><span class="dot"></span>${friendlyBadge}</span>
               </div>
               <h2 class="wave-card-title">${esc(w.title)}</h2>
               <p class="wave-card-desc">${esc(w.description)}</p>
               <div class="wave-card-foot">
                 <span class="wave-card-metric">${footMetric}</span>
-                <span class="wave-card-link">展开详情 →</span>
+                <span class="wave-card-link">去处理 →</span>
               </div>
             </button>`;
           })
@@ -715,41 +740,29 @@ ip -4 a</div>`,
         </div>
       </div>
 
-      <!-- Dual Offline Discovery Paths -->
-      <section class="dual-path-bar" data-stagger="1">
-        <div class="path-card path-plan1">
-          <div class="path-card-copy">
-            <div class="path-card-head">
-              <span class="pill pill-blue">方案一</span>
-              <strong class="text-sm">导入离线漏洞库 · 免连机秒级重算</strong>
-            </div>
-            <div class="text-xs text-muted">上传外网导出的 <span class="mono">opsshield_vulndb_*.json</span>，SHA256 验签并基于存量底账秒级重算。</div>
+      <!-- Compact Collapsible Offline Import/Export Bar -->
+      <section class="scanner-compact-bar" data-stagger="1">
+        <div class="scanner-compact-main">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;">
+            <span class="text-xs fw-600 text-muted">离线摆渡</span>
+            <span class="text-xs text-secondary">基线 <span class="mono fw-600">${esc(intel.catalog_version)}</span> · ${intel.total_rules} 条规则（在野 ${intel.kev_count}）</span>
           </div>
-          <div class="path-card-actions">
-            <label class="btn btn-sm btn-primary" style="cursor:pointer;" title="支持导入方案一 .json 漏洞库或方案二二合一 .zip 总包">
-              导入漏洞库包
-              <input type="file" id="catalogFileInput" accept=".json,.zip" class="hidden" />
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" id="btnExportSbom">导出 SBOM</button>
+            <label class="btn btn-sm btn-primary" style="cursor:pointer;" id="lblScannerAllInOne" title="直接导入二合一离线总包 (.zip) 或离线漏洞库 (.json)">
+              导入离线包
+              <input type="file" id="scannerAllInOneInput" accept=".zip,.json" class="hidden" />
             </label>
-            <button class="btn btn-sm" id="btnInstantReeval" title="不连机直接用当前漏洞库重算存量底账">现库重算</button>
+            <button type="button" class="btn btn-sm btn-ghost" id="btnToggleOfflineMore">更多选项 ▾</button>
           </div>
         </div>
-
-        <div class="path-card path-plan2">
-          <div class="path-card-copy">
-            <div class="path-card-head">
-              <span class="pill pill-safe">方案二 · 一趟流</span>
-              <strong class="text-sm">导出脱敏 SBOM 快照 · 外网二合一合包</strong>
-            </div>
-            <div class="text-xs text-muted">导出零凭据的 <span class="mono">opsshield_sbom_snapshot_*.json</span>，外网碰撞打二合一总包单次导回。</div>
-          </div>
-          <div class="path-card-actions">
-            <button class="btn btn-sm btn-emerald" id="btnExportSbom">导出 SBOM 快照</button>
-            <label class="btn btn-sm btn-primary" style="cursor:pointer;" id="lblScannerAllInOne" title="直接选择二合一离线总包 (.zip)，自动执行升库 → 重算 → 补丁配对">
-              导入二合一包 (.zip)
-              <input type="file" id="scannerAllInOneInput" accept=".zip" class="hidden" />
-            </label>
-            <button class="btn btn-sm" type="button" onclick="OpsShield.openPatcherUpload && OpsShield.openPatcherUpload()" title="前往离线热修复页面拖拽上传">热修复页上传</button>
-          </div>
+        <div class="scanner-compact-more hidden" id="scannerOfflineMore">
+          <label class="btn btn-xs" style="cursor:pointer;">
+            仅导入漏洞库 (.json)
+            <input type="file" id="catalogFileInput" accept=".json,.zip" class="hidden" />
+          </label>
+          <button type="button" class="btn btn-xs" id="btnInstantReeval">用当前库免连机重算</button>
+          <button type="button" class="btn btn-xs" type="button" onclick="OpsShield.openPatcherUpload && OpsShield.openPatcherUpload()">去修复中心拖拽上传</button>
         </div>
       </section>
 
@@ -770,22 +783,19 @@ ip -4 a</div>`,
             )
             .join("")}
         </div>
-        <span class="text-xs text-muted nowrap">
-          基线 <span class="mono fw-600">${esc(intel.catalog_version)}</span> · ${intel.total_rules} 条 / KEV ${intel.kev_count}
-        </span>
+        <span class="text-xs text-muted nowrap">只读采集，不修改目标机</span>
       </div>
 
       <div class="toolbar" data-stagger="3">
         <div class="filter-pills">
           <button class="filter-pill ${scanFilter === "all" ? "active" : ""}" data-sf="all">全部 (${findings.length})</button>
-          <button class="filter-pill ${scanFilter === "open" ? "active" : ""}" data-sf="open">待修 (${openCnt})</button>
-          ${newCnt > 0 ? `<button class="filter-pill ${scanFilter === "new" ? "active" : ""}" data-sf="new">NEW (${newCnt})</button>` : ""}
-          ${kevCnt > 0 ? `<button class="filter-pill ${scanFilter === "kev" ? "active" : ""}" data-sf="kev">KEV (${kevCnt})</button>` : ""}
-          <button class="filter-pill ${scanFilter === "backport" ? "active" : ""}" data-sf="backport">Backport 免升 (${bpCnt})</button>
+          <button class="filter-pill ${scanFilter === "open" ? "active" : ""}" data-sf="open">待修复 (${openCnt})</button>
+          ${kevCnt > 0 ? `<button class="filter-pill ${scanFilter === "kev" ? "active" : ""}" data-sf="kev">在野高危 (${kevCnt})</button>` : ""}
+          <button class="filter-pill ${scanFilter === "backport" ? "active" : ""}" data-sf="backport">免升安全 (${bpCnt})</button>
           <button class="filter-pill ${scanFilter === "stale" ? "active" : ""}" data-sf="stale">内存旧库 (${staleCnt})</button>
-          <button class="filter-pill ${scanFilter === "L4" ? "active" : ""}" data-sf="L4">L4 需重启 (${l4Cnt})</button>
+          <button class="filter-pill ${scanFilter === "L4" ? "active" : ""}" data-sf="L4">需维护窗 (${l4Cnt})</button>
         </div>
-        <button class="btn btn-sm btn-primary" onclick="OpsShield.navigate('patcher')">送入热修复流水线</button>
+        <input type="search" class="input scanner-search" id="scannerSearchInput" placeholder="搜主机、组件或 CVE…" />
       </div>
 
       <div class="panel" data-stagger="4">
@@ -793,12 +803,11 @@ ip -4 a</div>`,
           <table class="data-table scanner-table">
             <thead>
               <tr>
-                <th>主机 / 架构</th>
-                <th>CVE / 情报</th>
-                <th>组件与版本演进</th>
-                <th>判定来源</th>
-                <th>分级</th>
-                <th>状态</th>
+                <th>主机</th>
+                <th>组件与升级版本</th>
+                <th>CVE / 严重度</th>
+                <th>修复方式</th>
+                <th style="text-align:right;">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -806,49 +815,75 @@ ip -4 a</div>`,
                 shown.length
                   ? shown
                       .map(
-                        (f) => `
-                    <tr class="clickable" onclick="OpsShield.openFindingDrawer(${f.id})">
+                        (f) => {
+                          const km = f.patch_level === "L1" || f.patch_level === "L2"
+                            ? { lbl: "无感热修", cls: "tag-zero" }
+                            : f.patch_level === "L3"
+                            ? { lbl: "滚动修复", cls: "tag-rolling" }
+                            : { lbl: "需维护窗", cls: "tag-window" };
+                          return `
+                    <tr class="clickable scanner-row" data-search="${esc((f.host_name + ' ' + f.component + ' ' + f.cve_id + ' ' + f.reason).toLowerCase())}" onclick="OpsShield.openFindingDrawer(${f.id})">
                       <td>
                         <div class="fw-600 nowrap">${esc(f.host_name)}</div>
-                        <div class="cell-sub">${ns.archTag(f.arch)} <span class="text-xs text-muted">${esc(f.os_family)}</span></div>
+                        <div class="cell-sub">${ns.archTag(f.arch)}</div>
+                      </td>
+                      <td>
+                        <div class="fw-600">${esc(f.component)}</div>
+                        <div class="mono text-xs text-muted">${esc(f.current_version)} → ${esc(f.target_version)}</div>
                       </td>
                       <td>
                         <div class="cell-badges">
                           <span class="mono fw-600 nowrap">${esc(f.cve_id)}</span>
-                          ${ns.kevBadge(f.kev_exploited)}
-                          ${ns.newBadge(f.is_newly_discovered)}
+                          ${f.kev_exploited ? `<span class="fix-kev">在野</span>` : ""}
                         </div>
-                        <div class="cell-sub">${ns.severityBadge(f.severity)} ${ns.cvssMeter(f.cvss, f.severity)}</div>
-                      </td>
-                      <td>
-                        <div class="fw-600">${esc(f.component)} <span class="mono text-xs text-muted">${esc(f.current_version)} → ${esc(f.target_version)}</span></div>
-                        <div class="text-xs text-secondary clamp-2" style="max-width:340px;margin-top:3px;" title="${esc(f.reason)}">${esc(f.reason)}</div>
+                        <div class="cell-sub">${ns.severityBadge(f.severity)}</div>
                       </td>
                       <td>
                         ${
                           f.finding_type === "backport_fixed"
-                            ? `<span class="pill pill-safe">回移植免升</span>`
-                            : f.finding_type === "stale_memory_so"
-                            ? `<span class="pill pill-warning">内存旧 .so</span>`
-                            : f.discovered_via === "vulndb_import"
-                            ? `<span class="pill pill-blue">方案一重算</span>`
-                            : f.discovered_via === "all_in_one_bundle"
-                            ? `<span class="pill pill-blue">方案二合包</span>`
-                            : `<span class="pill pill-neutral">版本基线</span>`
+                            ? `<span class="fix-tag tag-zero">免升安全</span>`
+                            : `<span class="fix-tag ${km.cls}">${km.lbl}</span>`
                         }
                       </td>
-                      <td>${ns.levelBadge(f.patch_level)}</td>
-                      <td>${ns.statusBadge(f.status, f.finding_type)}</td>
-                    </tr>`
+                      <td style="text-align:right;" onclick="event.stopPropagation()">
+                        ${
+                          f.status === "open" && f.finding_type !== "backport_fixed"
+                            ? `<button type="button" class="btn btn-xs btn-primary" onclick="OpsShield.jumpToPatch([${f.id}])">去修复</button>`
+                            : f.status === "patched" || f.status === "pending_reboot"
+                            ? `<button type="button" class="btn btn-xs" onclick="OpsShield.openVerifyModal(${f.id}, () => OpsShield.renderScanner())">验证</button>`
+                            : `<span class="text-xs text-muted">无需处理</span>`
+                        }
+                      </td>
+                    </tr>`;
+                        }
                       )
                       .join("")
-                  : `<tr><td colspan="6" class="empty-state">当前筛选条件下无匹配记录。</td></tr>`
+                  : `<tr><td colspan="5" class="empty-state">当前筛选条件下无匹配记录。</td></tr>`
               }
             </tbody>
           </table>
         </div>
       </div>
     `;
+
+    const togOff = document.getElementById("btnToggleOfflineMore");
+    const moreOff = document.getElementById("scannerOfflineMore");
+    if (togOff && moreOff) {
+      togOff.onclick = () => {
+        const opened = !moreOff.classList.toggle("hidden");
+        togOff.textContent = opened ? "收起选项 ▴" : "更多选项 ▾";
+      };
+    }
+
+    const searchInp = document.getElementById("scannerSearchInput");
+    if (searchInp) {
+      searchInp.addEventListener("input", () => {
+        const q = searchInp.value.trim().toLowerCase();
+        el.querySelectorAll(".scanner-row").forEach((tr) => {
+          tr.classList.toggle("hidden", q && !(tr.dataset.search || "").includes(q));
+        });
+      });
+    }
 
     el.querySelectorAll("[data-sf]").forEach((btn) => {
       btn.onclick = () => {
