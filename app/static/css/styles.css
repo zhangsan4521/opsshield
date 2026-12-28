@@ -2019,6 +2019,44 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
 .inspector-k { font-size: 0.72rem; color: var(--text-muted); margin-bottom: 3px; }
 .inspector-v { font-size: 0.84rem; font-weight: 600; color: var(--text-primary); }
 
+/* Per-Item Manual Verification Workbench */
+.verify-check-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.verify-check-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  transition: border-color 180ms var(--ease-quick), background-color 180ms var(--ease-quick);
+}
+.verify-check-card.passed { border-color: var(--emerald-border); background: var(--emerald-bg); }
+.verify-check-card.failed { border-color: var(--crimson-border); background: var(--crimson-bg); }
+.verify-check-card.warning { border-color: var(--amber-border); background: var(--amber-bg); }
+.verify-check-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.verify-signoff-box {
+  margin-top: 14px;
+  padding: 13px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+}
+.verify-status-picker { display: flex; gap: 8px; flex-wrap: wrap; }
+.verify-pick-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-solid);
+  color: var(--text-secondary);
+  font-size: 0.785rem;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-quick), background-color 140ms var(--ease-quick), border-color 140ms var(--ease-quick), color 140ms var(--ease-quick);
+  -webkit-tap-highlight-color: transparent;
+}
+.verify-pick-btn:not(:disabled):active { transform: scale(0.96); }
+.verify-pick-btn.active.passed { background: var(--emerald-bg); border-color: var(--emerald); color: var(--emerald); font-weight: 600; }
+.verify-pick-btn.active.warning { background: var(--amber-bg); border-color: var(--amber); color: var(--amber); font-weight: 600; }
+.verify-pick-btn.active.failed { background: var(--crimson-bg); border-color: var(--crimson-solid); color: var(--crimson); font-weight: 600; }
+
 /* =========================================================================
  * Smooth Enter & Exit Overlays (Drawer, Modal, Command Palette, Toast)
  * ========================================================================= */
@@ -2259,7 +2297,7 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
   :root { --sidebar-w: 196px; }
   .vulndb-pill { display: none; }
   .view-container { padding: 14px 16px 32px; }
-  .bento-hero-grid, .bento-stack, .os-matrix, .grid-2, .dual-path-bar, .inspector-kv-grid { grid-template-columns: 1fr; flex-direction: column; }
+  .bento-hero-grid, .bento-stack, .os-matrix, .grid-2, .dual-path-bar, .inspector-kv-grid, .verify-check-grid { grid-template-columns: 1fr; flex-direction: column; }
 }
 
 /* Reduced Motion & Transparency Guards */

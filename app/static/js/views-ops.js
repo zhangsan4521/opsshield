@@ -636,11 +636,19 @@ window.OpsShield = window.OpsShield || {};
 
   ns.renderPatcher = async function () {
     const el = document.getElementById("viewContainer");
-    const [{ bundles }, { findings }, { jobs }] = await Promise.all([
+    const [{ bundles }, { findings: allFindings }, { jobs }] = await Promise.all([
       ns.api("/api/bundles"),
-      ns.api("/api/findings?status=open"),
+      ns.api("/api/findings"),
       ns.api("/api/patch/jobs"),
     ]);
+
+    allFindings.forEach((f) => {
+      ns.findingsById[f.id] = f;
+    });
+
+    const findings = allFindings.filter((f) => f.status === "open");
+    const remediatedFindings = allFindings.filter((f) => f.status === "patched" || f.status === "pending_reboot");
+    const verifiedPassedCnt = remediatedFindings.filter((f) => f.verify_status === "passed").length;
 
     const levelCnt = { L1: 0, L2: 0, L3: 0, L4: 0 };
     findings.forEach((f) => {
@@ -801,7 +809,7 @@ window.OpsShield = window.OpsShield || {};
           ${
             findings.length
               ? `<table class="data-table">
-                  <thead><tr><th style="width:36px;"></th><th>目标主机</th><th>组件 / CVE</th><th>版本变更</th><th>分级策略</th><th>执行预览提示</th></tr></thead>
+                  <thead><tr><th style="width:36px;"></th><th>目标主机</th><th>组件 / CVE</th><th>版本变更</th><th>分级策略</th><th>执行预览提示</th><th>手动验证</th></tr></thead>
                   <tbody>
                     ${findings
                       .map((f) => {
@@ -816,15 +824,59 @@ window.OpsShield = window.OpsShield || {};
                           <td class="mono text-xs">${esc(f.current_version)} → ${esc(f.target_version)}</td>
                           <td>${ns.levelBadge(f.patch_level)}</td>
                           <td class="text-xs text-secondary">${esc(f.patch_strategy)}</td>
+                          <td>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                              ${ns.verifyBadge(f.verify_status)}
+                              <button class="btn btn-xs" onclick="OpsShield.openVerifyModal(${f.id}, () => OpsShield.renderPatcher())">手动验证</button>
+                            </div>
+                          </td>
                         </tr>`;
                       })
                       .join("")}
                   </tbody>
                 </table>`
-              : `<div class="empty-state">所有待修复漏洞均已处置完成！可在「回滚快照与审计」中查看记录或导出验收报告。</div>`
+              : `<div class="empty-state">所有待修复漏洞均已处置完成！可在下方逐项手动验证或前往「回滚快照与审计」导出验收报告。</div>`
           }
         </div>
       </div>
+
+      ${
+        remediatedFindings.length
+          ? `<div class="panel" id="remediatedVerifyPanel" data-stagger="4" style="margin-bottom:18px;">
+              <div class="panel-header">
+                <h2 class="panel-title">已处置修复项 · 逐项手动验证 (${verifiedPassedCnt} / ${remediatedFindings.length} 项已通过)</h2>
+                <span class="text-xs text-muted">每项支持只读命令复制、一键自动复验与人工签收（L4 重启后可确认转正）</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>目标主机</th><th>组件 / CVE</th><th>版本变更</th><th>分级 / 修复状态</th><th>验证状态</th><th>验证备注</th><th>操作</th></tr></thead>
+                  <tbody>
+                    ${remediatedFindings
+                      .map(
+                        (f) => `<tr>
+                          <td><div class="fw-600">${esc(f.host_name)}</div><div>${ns.archTag(f.arch)} <span class="text-xs text-muted">${esc(f.os_family)}</span></div></td>
+                          <td><div class="fw-600">${esc(f.component)}</div><div class="mono text-xs">${esc(f.cve_id)} ${ns.severityBadge(f.severity)}</div></td>
+                          <td class="mono text-xs">${esc(f.current_version)} → ${esc(f.target_version)}</td>
+                          <td><div style="display:flex;gap:5px;flex-wrap:wrap;">${ns.levelBadge(f.patch_level)} ${ns.statusBadge(f.status, f.finding_type)}</div></td>
+                          <td>
+                            <div>${ns.verifyBadge(f.verify_status)}</div>
+                            ${f.verified_at ? `<div class="mono text-xs text-muted" style="margin-top:2px;">${esc(f.verified_at)}</div>` : ""}
+                          </td>
+                          <td class="text-xs text-secondary" style="max-width:240px;">
+                            <div class="clamp-2" title="${esc(f.verify_note || "")}">${esc(f.verify_note || "尚未执行手动验证")}</div>
+                          </td>
+                          <td>
+                            <button class="btn btn-xs ${f.verify_status === "passed" ? "" : "btn-primary"}" onclick="OpsShield.openVerifyModal(${f.id}, () => OpsShield.renderPatcher())">手动验证</button>
+                          </td>
+                        </tr>`
+                      )
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>`
+          : ""
+      }
 
       <!-- Recent Patch Jobs -->
       <div class="panel">
@@ -1193,6 +1245,7 @@ window.OpsShield = window.OpsShield || {};
                       <th>分级</th>
                       <th>探针结果</th>
                       <th>状态</th>
+                      <th>手动验证</th>
                       <th>操作</th>
                     </tr>
                   </thead>
@@ -1218,11 +1271,18 @@ window.OpsShield = window.OpsShield || {};
                         </td>
                         <td>${ns.statusBadge(s.status)}</td>
                         <td>
-                          ${
-                            s.status !== "rolled_back"
-                              ? `<button class="btn btn-xs btn-danger-outline" onclick="OpsShield.doRollback(${s.id}, '${esc(s.host_name)}', '${esc(s.component)}')">一键回滚</button>`
-                              : `<span class="mono text-xs text-muted">${esc(s.rolled_back_at || "已回滚")}</span>`
-                          }
+                          <div>${ns.verifyBadge(s.verify_status)}</div>
+                          ${s.verified_at ? `<div class="mono text-xs text-muted" style="margin-top:2px;">${esc(s.verified_at)}</div>` : ""}
+                        </td>
+                        <td>
+                          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+                            ${s.finding_id ? `<button class="btn btn-xs" onclick="OpsShield.openVerifyModal(${s.finding_id}, () => OpsShield.renderRollback())">手动验证</button>` : ""}
+                            ${
+                              s.status !== "rolled_back"
+                                ? `<button class="btn btn-xs btn-danger-outline" onclick="OpsShield.doRollback(${s.id}, '${esc(s.host_name)}', '${esc(s.component)}')">一键回滚</button>`
+                                : `<span class="mono text-xs text-muted">${esc(s.rolled_back_at || "已回滚")}</span>`
+                            }
+                          </div>
                         </td>
                       </tr>`
                       )

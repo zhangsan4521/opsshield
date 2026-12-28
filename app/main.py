@@ -21,6 +21,7 @@ from app.schemas import (
     HostUpdate,
     IntelSyncRequest,
     ManifestExportRequest,
+    ManualVerifyRequest,
     PatchPlanRequest,
     ReevaluateRequest,
     ResolvePackageItem,
@@ -53,7 +54,9 @@ from app.services.patcher import (
     SecurityPolicyError,
     execute_patch_orchestration,
     generate_acceptance_report,
+    get_finding_verify_guide,
     rollback_snapshot,
+    run_manual_verification,
 )
 from app.services.scanner import (
     load_vuln_catalog,
@@ -437,10 +440,38 @@ def api_list_findings(
         d = dict(r)
         d["memory_pids"] = json.loads(d.pop("memory_pids_json", "[]") or "[]")
         d["references"] = json.loads(d.pop("references_json", "[]") or "[]")
+        d["verify_result"] = json.loads(d.pop("verify_result_json", "{}") or "{}")
+        d["verify_status"] = d.get("verify_status") or "unverified"
+        d["verify_note"] = d.get("verify_note") or ""
+        d["verified_at"] = d.get("verified_at") or ""
+        d["verified_by"] = d.get("verified_by") or ""
         d["kev_exploited"] = bool(d.get("kev_exploited"))
         d["is_newly_discovered"] = bool(d.get("is_newly_discovered"))
         items.append(d)
     return {"findings": items, "total": len(items)}
+
+
+@app.get("/api/findings/{finding_id}/verify-guide")
+def api_finding_verify_guide(finding_id: int):
+    try:
+        return get_finding_verify_guide(finding_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/findings/{finding_id}/verify")
+def api_verify_finding(finding_id: int, payload: ManualVerifyRequest):
+    try:
+        return run_manual_verification(
+            finding_id=finding_id,
+            mode=payload.mode,
+            manual_status=payload.manual_status,
+            note=payload.note,
+            verified_by=payload.verified_by,
+            mark_l4_rebooted=payload.mark_l4_rebooted,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/scan/history")
@@ -942,6 +973,11 @@ def api_list_snapshots():
     for r in rows:
         d = dict(r)
         d["probe_result"] = json.loads(d.pop("probe_result_json", "{}") or "{}")
+        d["verify_result"] = json.loads(d.pop("verify_result_json", "{}") or "{}")
+        d["verify_status"] = d.get("verify_status") or "unverified"
+        d["verify_note"] = d.get("verify_note") or ""
+        d["verified_at"] = d.get("verified_at") or ""
+        d["verified_by"] = d.get("verified_by") or ""
         items.append(d)
     return {"snapshots": items}
 

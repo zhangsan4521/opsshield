@@ -89,6 +89,14 @@ class RollbackRequest(BaseModel):
     reason: str = Field(default="运维人工触发一键回滚")
 
 
+class ManualVerifyRequest(BaseModel):
+    mode: str = Field(default="auto_probe", pattern="^(auto_probe|manual_signoff)$")
+    manual_status: str = Field(default="", pattern="^(|passed|failed|pending_reboot)$")
+    note: str = Field(default="", max_length=500)
+    verified_by: str = Field(default="opsadmin", max_length=80)
+    mark_l4_rebooted: bool = False
+
+
 class IntelSyncRequest(BaseModel):
     max_per_component: int = Field(default=4, ge=1, le=15)
 

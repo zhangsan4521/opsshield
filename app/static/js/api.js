@@ -191,6 +191,7 @@ window.OpsShield = window.OpsShield || {};
         ${ns.kevBadge(f.kev_exploited)}
         ${ns.newBadge(f.is_newly_discovered)}
         ${ns.levelBadge(f.patch_level)}
+        ${ns.verifyBadge(f.verify_status)}
       </div>
 
       <div class="alert-strip ${isBackport ? "success" : f.kev_exploited ? "danger" : "info"}">
@@ -240,7 +241,17 @@ window.OpsShield = window.OpsShield || {};
           : ""
       }
 
+      ${
+        f.verify_note
+          ? `<h4 style="margin:14px 0 6px;font-size:13.5px;">最近验证备注 <span class="mono text-xs text-muted fw-400">${esc(f.verified_at || "")}</span></h4>
+             <div class="text-sm text-secondary" style="line-height:1.6;padding:10px 13px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:10px;">
+               ${esc(f.verify_note)}
+             </div>`
+          : ""
+      }
+
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+        <button class="btn" onclick="OpsShield.closeDrawer();OpsShield.openVerifyModal(${f.id})">手动验证此项</button>
         ${
           isBackport
             ? `<button class="btn" onclick="OpsShield.closeDrawer()">已确认免升，关闭</button>`
@@ -312,6 +323,189 @@ window.OpsShield = window.OpsShield || {};
       return `<span class="pill pill-blue">二合一总包</span>`;
     }
     return `<span class="pill pill-neutral">补丁包</span>`;
+  };
+
+  ns.verifyBadge = function (status) {
+    const map = {
+      passed: ["验证通过", "pill-safe"],
+      failed: ["验证未通过", "pill-critical"],
+      pending_reboot: ["待重启复验", "pill-warning"],
+      unverified: ["未验证", "pill-neutral"],
+    };
+    const [label, cls] = map[status] || map.unverified;
+    return `<span class="pill ${cls}">${ns.escapeHtml(label)}</span>`;
+  };
+
+  ns.openVerifyModal = async function (findingId, onAfterVerify = null) {
+    const esc = ns.escapeHtml;
+    let data;
+    try {
+      data = await ns.api(`/api/findings/${findingId}/verify-guide`);
+    } catch (e) {
+      return ns.toast(e.message, "error");
+    }
+
+    const renderModalContent = (d) => {
+      const f = d.finding;
+      const checks = (f.verify_result && f.verify_result.checks && f.verify_result.checks.length)
+        ? f.verify_result.checks
+        : (d.checklist || []).map((c) => ({ ...c, status: "idle", detail: c.desc }));
+      const selectedStatus = f.verify_status === "passed" || f.verify_status === "failed" || f.verify_status === "pending_reboot"
+        ? f.verify_status
+        : (f.status === "pending_reboot" ? "pending_reboot" : "passed");
+
+      const statusLabel = (st) =>
+        st === "passed" ? "PASS" : st === "failed" ? "FAIL" : st === "warning" ? "待重启" : "待检";
+
+      const body = `
+        <div class="inspector-kv-grid" style="margin-bottom:12px;">
+          <div class="inspector-kv">
+            <div class="inspector-k">目标主机 / 架构</div>
+            <div class="inspector-v">${esc(f.host_name)} ${ns.archTag(f.arch)}</div>
+          </div>
+          <div class="inspector-kv">
+            <div class="inspector-k">组件与版本演进</div>
+            <div class="inspector-v mono" style="font-size:12.5px;">${esc(f.component)}: ${esc(f.current_version)} → ${esc(f.target_version)}</div>
+          </div>
+          <div class="inspector-kv">
+            <div class="inspector-k">修复分级 / 修复状态</div>
+            <div class="inspector-v" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${ns.levelBadge(f.patch_level)} ${ns.statusBadge(f.status, f.finding_type)}</div>
+          </div>
+          <div class="inspector-kv">
+            <div class="inspector-k">当前验证状态${f.verified_at ? ` (${esc(f.verified_at)})` : ""}</div>
+            <div class="inspector-v">${ns.verifyBadge(f.verify_status)} ${f.verified_by ? `<span class="text-xs text-muted fw-400">by ${esc(f.verified_by)}</span>` : ""}</div>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 8px;flex-wrap:wrap;">
+          <h4 style="margin:0;font-size:13.5px;">4 项只读核验清单</h4>
+          <button type="button" class="btn btn-sm btn-emerald" id="btnRunAutoVerify">一键执行只读自动复验</button>
+        </div>
+
+        <div class="verify-check-grid" id="verifyCheckGrid">
+          ${checks
+            .map(
+              (c) => `
+            <div class="verify-check-card ${esc(c.status || "idle")}">
+              <div class="verify-check-head">
+                <span class="fw-600 text-sm">${esc(c.label)}</span>
+                <span class="pill ${c.status === "passed" ? "pill-safe" : c.status === "failed" ? "pill-critical" : c.status === "warning" ? "pill-warning" : "pill-neutral"}">${statusLabel(c.status)}</span>
+              </div>
+              <div class="text-xs text-secondary" style="margin-top:4px;line-height:1.45;">${esc(c.detail || c.desc || "")}</div>
+            </div>`
+            )
+            .join("")}
+        </div>
+
+        <div style="margin-top:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <span class="form-label">目标主机只读手动验证命令（可一键复制上机执行，绝不修改或重启）</span>
+          </div>
+          <div class="code-block">${esc(d.verify_script)}</div>
+        </div>
+
+        <div class="verify-signoff-box">
+          <div class="fw-600 text-sm" style="margin-bottom:8px;">人工复核签收结论</div>
+          <div class="verify-status-picker" role="radiogroup" aria-label="人工验证结论">
+            <button type="button" class="verify-pick-btn ${selectedStatus === "passed" ? "active passed" : ""}" data-vstatus="passed">验证通过</button>
+            <button type="button" class="verify-pick-btn ${selectedStatus === "pending_reboot" ? "active warning" : ""}" data-vstatus="pending_reboot">待维护窗重启复验</button>
+            <button type="button" class="verify-pick-btn ${selectedStatus === "failed" ? "active failed" : ""}" data-vstatus="failed">验证未通过</button>
+          </div>
+          ${
+            f.status === "pending_reboot"
+              ? `<label style="display:flex;align-items:center;gap:7px;font-size:12.5px;margin-top:10px;cursor:pointer;">
+                  <input type="checkbox" id="chkL4Rebooted" />
+                  <span>确认已在维护窗完成人工重启，并将该 L4 项同步转为「已热修复」状态</span>
+                </label>`
+              : ""
+          }
+          <div class="form-field" style="margin-top:10px;">
+            <label class="form-label">验证备注 / 人工上机输出摘要（写入审计日志与验收报告）</label>
+            <textarea class="textarea" id="verifyNoteInput" rows="2" placeholder="例如：已确认 nginx -v 升级到位、无旧 libssl.so 残留、业务接口 200 OK">${esc(f.verify_note || "")}</textarea>
+          </div>
+        </div>
+      `;
+
+      const footer = `
+        <button type="button" class="btn" onclick="OpsShield.closeModal()">关闭</button>
+        <button type="button" class="btn btn-primary" id="btnSaveManualVerify">保存人工验证结论</button>
+      `;
+
+      ns.openModal(
+        `单项修复手动验证 · ${f.component} (${f.cve_id})`,
+        `${f.host_name} · ${f.os_family}/${f.arch} · 100% 只读校验与人工签收`,
+        body,
+        footer
+      );
+
+      let chosenStatus = selectedStatus;
+      document.querySelectorAll(".verify-pick-btn").forEach((btn) => {
+        btn.onclick = () => {
+          chosenStatus = btn.dataset.vstatus;
+          document.querySelectorAll(".verify-pick-btn").forEach((b) => {
+            const act = b === btn;
+            b.classList.remove("active", "passed", "warning", "failed");
+            if (act) {
+              b.classList.add("active", chosenStatus === "pending_reboot" ? "warning" : chosenStatus);
+            }
+          });
+        };
+      });
+
+      const autoBtn = document.getElementById("btnRunAutoVerify");
+      if (autoBtn) {
+        autoBtn.onclick = async () => {
+          autoBtn.disabled = true;
+          autoBtn.textContent = "正在只读复验...";
+          try {
+            const noteVal = document.getElementById("verifyNoteInput")?.value || "";
+            const res = await ns.api(`/api/findings/${findingId}/verify`, {
+              method: "POST",
+              body: { mode: "auto_probe", note: noteVal },
+            });
+            ns.toast(res.message, res.verify_status === "passed" ? "success" : res.verify_status === "pending_reboot" ? "warning" : "error");
+            const refreshed = await ns.api(`/api/findings/${findingId}/verify-guide`);
+            renderModalContent(refreshed);
+            if (typeof onAfterVerify === "function") onAfterVerify(res);
+          } catch (e) {
+            ns.toast(e.message, "error");
+            autoBtn.disabled = false;
+            autoBtn.textContent = "一键执行只读自动复验";
+          }
+        };
+      }
+
+      const saveBtn = document.getElementById("btnSaveManualVerify");
+      if (saveBtn) {
+        saveBtn.onclick = async () => {
+          saveBtn.disabled = true;
+          saveBtn.textContent = "正在保存签收...";
+          try {
+            const noteVal = document.getElementById("verifyNoteInput")?.value || "";
+            const markL4 = Boolean(document.getElementById("chkL4Rebooted")?.checked);
+            const res = await ns.api(`/api/findings/${findingId}/verify`, {
+              method: "POST",
+              body: {
+                mode: "manual_signoff",
+                manual_status: chosenStatus,
+                note: noteVal,
+                mark_l4_rebooted: markL4,
+              },
+            });
+            ns.toast(res.message, chosenStatus === "passed" ? "success" : chosenStatus === "pending_reboot" ? "warning" : "error");
+            ns.closeModal();
+            if (typeof onAfterVerify === "function") onAfterVerify(res);
+            if (ns.refreshBadgesOnly) ns.refreshBadgesOnly();
+          } catch (e) {
+            ns.toast(e.message, "error");
+            saveBtn.disabled = false;
+            saveBtn.textContent = "保存人工验证结论";
+          }
+        };
+      }
+    };
+
+    renderModalContent(data);
   };
 
   ns.topologyLabel = function (topo) {

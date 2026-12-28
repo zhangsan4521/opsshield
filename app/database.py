@@ -182,6 +182,11 @@ CREATE TABLE IF NOT EXISTS findings (
     discovered_via TEXT NOT NULL DEFAULT 'live_scan',
     catalog_version TEXT NOT NULL DEFAULT '',
     references_json TEXT NOT NULL DEFAULT '[]',
+    verify_status TEXT NOT NULL DEFAULT 'unverified',
+    verify_note TEXT NOT NULL DEFAULT '',
+    verify_result_json TEXT NOT NULL DEFAULT '{}',
+    verified_at TEXT NOT NULL DEFAULT '',
+    verified_by TEXT NOT NULL DEFAULT '',
     detected_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(host_id) REFERENCES hosts(id) ON DELETE CASCADE
@@ -229,6 +234,11 @@ CREATE TABLE IF NOT EXISTS snapshots (
     patch_level TEXT NOT NULL,
     probe_result_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT 'active',
+    verify_status TEXT NOT NULL DEFAULT 'unverified',
+    verify_note TEXT NOT NULL DEFAULT '',
+    verify_result_json TEXT NOT NULL DEFAULT '{}',
+    verified_at TEXT NOT NULL DEFAULT '',
+    verified_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     rolled_back_at TEXT DEFAULT '',
     FOREIGN KEY(host_id) REFERENCES hosts(id) ON DELETE CASCADE
@@ -452,6 +462,16 @@ def init_db(seed: bool = True) -> None:
         _ensure_column(conn, "findings", "discovered_via", "TEXT NOT NULL DEFAULT 'live_scan'")
         _ensure_column(conn, "findings", "catalog_version", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "findings", "references_json", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "findings", "verify_status", "TEXT NOT NULL DEFAULT 'unverified'")
+        _ensure_column(conn, "findings", "verify_note", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "findings", "verify_result_json", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "findings", "verified_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "findings", "verified_by", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "snapshots", "verify_status", "TEXT NOT NULL DEFAULT 'unverified'")
+        _ensure_column(conn, "snapshots", "verify_note", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "snapshots", "verify_result_json", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "snapshots", "verified_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "snapshots", "verified_by", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "package_bundles", "bundle_type", "TEXT NOT NULL DEFAULT 'patch_only'")
         if seed:
             count = conn.execute("SELECT COUNT(*) FROM hosts").fetchone()[0]

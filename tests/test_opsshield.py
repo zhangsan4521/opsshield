@@ -436,3 +436,82 @@ def test_allinone_import_nested_dir_and_vulndb_endpoint_compat(client: TestClien
     )
     assert broken_up.status_code == 400
     assert "manifest.json" in broken_up.json()["detail"]
+
+
+def test_per_item_manual_verification_and_l4_signoff(client: TestClient):
+    """Per-item manual verification: verify-guide read-only lock, auto_probe before/after patch, L4 signoff promotion & report output."""
+    findings = client.get("/api/findings?status=open").json()["findings"]
+    l1_item = next(f for f in findings if f["patch_level"] == "L1" and f["finding_type"] == "vuln")
+    l4_item = next(f for f in findings if f["patch_level"] == "L4")
+
+    # 1. Verify guide returns read-only script passing hard lock & 4 checklist items
+    guide_resp = client.get(f"/api/findings/{l1_item['id']}/verify-guide")
+    assert guide_resp.status_code == 200
+    guide = guide_resp.json()
+    assert len(guide["checklist"]) == 4
+    assert_no_forbidden_reboot(guide["verify_script"])
+
+    # 2. Auto probe on unpatched open finding -> failed
+    pre_verify = client.post(
+        f"/api/findings/{l1_item['id']}/verify",
+        json={"mode": "auto_probe"},
+    )
+    assert pre_verify.status_code == 200
+    assert pre_verify.json()["verify_status"] == "failed"
+
+    # 3. Canary patch L1 and L4 items
+    patch_resp = client.post(
+        "/api/patch/plan",
+        json={"finding_ids": [l1_item["id"], l4_item["id"]], "mode": "canary"},
+    )
+    assert patch_resp.status_code == 200
+
+    # 4. Auto probe after patching L1 -> passed & synced to snapshot
+    post_l1 = client.post(
+        f"/api/findings/{l1_item['id']}/verify",
+        json={"mode": "auto_probe"},
+    )
+    assert post_l1.status_code == 200
+    assert post_l1.json()["verify_status"] == "passed"
+    snaps = client.get("/api/snapshots").json()["snapshots"]
+    l1_snap = next(s for s in snaps if s["finding_id"] == l1_item["id"])
+    assert l1_snap["verify_status"] == "passed"
+
+    # 5. Auto probe on staged L4 -> pending_reboot
+    post_l4_auto = client.post(
+        f"/api/findings/{l4_item['id']}/verify",
+        json={"mode": "auto_probe"},
+    )
+    assert post_l4_auto.status_code == 200
+    assert post_l4_auto.json()["verify_status"] == "pending_reboot"
+
+    # 6. Manual signoff on L4 confirming maintenance-window reboot -> promotes to patched & snapshot active
+    l4_note = "维护窗已人工重启并通过业务验收"
+    signoff = client.post(
+        f"/api/findings/{l4_item['id']}/verify",
+        json={
+            "mode": "manual_signoff",
+            "manual_status": "passed",
+            "note": l4_note,
+            "verified_by": "qa-ops",
+            "mark_l4_rebooted": True,
+        },
+    )
+    assert signoff.status_code == 200
+    s_data = signoff.json()
+    assert s_data["verify_status"] == "passed"
+    assert s_data["finding_status"] == "patched"
+    assert s_data["verify_note"] == l4_note
+
+    snaps_after = client.get("/api/snapshots").json()["snapshots"]
+    l4_snap = next(s for s in snaps_after if s["finding_id"] == l4_item["id"])
+    assert l4_snap["status"] == "active"
+    assert l4_snap["verify_status"] == "passed"
+
+    # 7. Verify acceptance reports (json/md/html) include verification counts & note
+    rep_json = client.get("/api/reports/export?fmt=json").json()
+    assert rep_json["summary"]["verified_passed_count"] >= 2
+    rep_md = client.get("/api/reports/export?fmt=md").text
+    assert l4_note in rep_md and "手动验证" in rep_md
+    rep_html = client.get("/api/reports/export?fmt=html").text
+    assert l4_note in rep_html and "手动验证" in rep_html
