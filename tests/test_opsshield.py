@@ -370,3 +370,69 @@ def test_plan2_sbom_allinone_single_upload_and_canary_hotpatch(client: TestClien
     assert canary.status_code == 200
     assert canary.json()["status"] == "succeeded"
     assert len(canary.json()["snapshots"]) == 1
+
+
+def test_allinone_import_nested_dir_and_vulndb_endpoint_compat(client: TestClient):
+    """Regression test: nested-folder re-zipped all_in_one, Plan 1 endpoint accepting .zip, and manifest-less bundle rejection."""
+    sbom = client.post("/api/sbom/export", json={}).json()
+    built = client.post(
+        "/api/workshop/build-allinone",
+        json={
+            "bundle_name": "PyTest_Nested_AllInOne",
+            "sbom": sbom,
+            "sync_public_first": False,
+            "verify_online": False,
+            "deliver_to_offline_repo": False,
+        },
+    ).json()
+    raw_zip = client.get(built["download_url"]).content
+
+    # 1. Re-pack zip inside a single top-level directory with Windows backslashes
+    nested_buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zin, zipfile.ZipFile(nested_buf, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            zout.writestr(f"repacked_bundle\\{info.filename}", zin.read(info.filename))
+    nested_up = client.post(
+        "/api/bundles/upload",
+        files={"file": ("repacked_allinone.zip", nested_buf.getvalue(), "application/zip")},
+    )
+    assert nested_up.status_code == 200
+    nested_res = nested_up.json()
+    assert nested_res["bundle_type"] == "all_in_one"
+    assert nested_res["three_step_summary"]["step3_verified_packages"] == built["total_items"]
+
+    # 2. Uploading an all_in_one .zip to Plan 1 /api/intel/vulndb/import succeeds transparently
+    vdb_up = client.post(
+        "/api/intel/vulndb/import",
+        files={"file": (built["filename"], raw_zip, "application/zip")},
+    )
+    assert vdb_up.status_code == 200
+    vdb_res = vdb_up.json()
+    assert vdb_res["ok"] is True
+    assert vdb_res["bundle_type"] == "all_in_one"
+    assert "three_step_summary" in vdb_res
+    assert "reeval_report" in vdb_res
+
+    # 3. Pure patch_only .zip uploaded to /api/intel/vulndb/import returns helpful 400
+    std_built = client.post(
+        "/api/workshop/build-bundle",
+        json={"bundle_name": "PyTest_Std_PatchOnly", "verify_online": False, "deliver_to_offline_repo": True},
+    ).json()
+    std_raw = client.get(f"/api/bundles/{std_built['id']}/download").content
+    std_to_vdb = client.post(
+        "/api/intel/vulndb/import",
+        files={"file": (std_built["filename"], std_raw, "application/zip")},
+    )
+    assert std_to_vdb.status_code == 400
+    assert "纯补丁包" in std_to_vdb.json()["detail"]
+
+    # 4. Incomplete opsshield_allinone_*.zip missing manifest.json is rejected with 400 (never silently wrapped)
+    broken_buf = io.BytesIO()
+    with zipfile.ZipFile(broken_buf, "w", zipfile.ZIP_DEFLATED) as zout:
+        zout.writestr("vuln_db/opsshield_vulndb.json", b"{}")
+    broken_up = client.post(
+        "/api/bundles/upload",
+        files={"file": ("opsshield_allinone_broken.zip", broken_buf.getvalue(), "application/zip")},
+    )
+    assert broken_up.status_code == 400
+    assert "manifest.json" in broken_up.json()["detail"]

@@ -463,7 +463,32 @@ def api_get_catalog():
 @app.post("/api/catalog/import")
 async def api_import_catalog(file: UploadFile = File(...)):
     raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="上传的漏洞库文件为空")
+    fname = file.filename or "upload.json"
+    is_zip = fname.lower().endswith(".zip") or raw[:4] == b"PK\x03\x04"
     try:
+        if is_zip:
+            up_res = import_uploaded_artifact(filename=fname, content=raw)
+            if up_res.get("bundle_type") != "all_in_one":
+                raise HTTPException(
+                    status_code=400,
+                    detail="该 .zip 仅为纯补丁包（不含离线漏洞库），请在「离线平滑热修复」页面导入，或上传方案二《二合一离线总包》",
+                )
+            vdb_meta = up_res.get("vulndb_update") or {}
+            return {
+                "ok": True,
+                **up_res,
+                "catalog_version": vdb_meta.get("new_version", ""),
+                "previous_version": vdb_meta.get("previous_version", ""),
+                "new_version": vdb_meta.get("new_version", ""),
+                "advisories_count": vdb_meta.get("total_rules", 0),
+                "total_rules": vdb_meta.get("total_rules", 0),
+                "added_count": vdb_meta.get("added_count", 0),
+                "updated_count": vdb_meta.get("updated_count", 0),
+                "kev_count": vdb_meta.get("kev_count", 0),
+                "sha256_verified": True,
+            }
         data = json.loads(raw.decode("utf-8"))
         merged = verify_and_merge_vulndb_package(data, source_label="catalog_import")
         reeval = reevaluate_stored_hosts(discovered_via="vulndb_import")
@@ -478,6 +503,8 @@ async def api_import_catalog(file: UploadFile = File(...)):
             "sha256_verified": merged["sha256_verified"],
             "reeval_report": reeval,
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"导入漏洞库失败: {exc}")
 
@@ -509,11 +536,33 @@ def api_export_vulndb():
 
 @app.post("/api/intel/vulndb/import")
 async def api_import_vulndb_and_reeval(file: UploadFile = File(...)):
-    """Plan 1 closed loop: verify SHA256 -> merge offline vulndb -> instant in-memory re-eval without SSH/WinRM."""
+    """Plan 1 closed loop (also transparently accepts Plan 2 all_in_one .zip): verify SHA256 -> merge vulndb -> instant re-eval."""
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="上传的离线漏洞库文件为空")
+    fname = file.filename or "upload.json"
+    is_zip = fname.lower().endswith(".zip") or raw[:4] == b"PK\x03\x04"
     try:
+        if is_zip:
+            up_res = import_uploaded_artifact(filename=fname, content=raw)
+            if up_res.get("bundle_type") != "all_in_one":
+                raise HTTPException(
+                    status_code=400,
+                    detail="该 .zip 仅为纯补丁包（不含离线漏洞库），请在「离线平滑热修复」页面导入，或上传方案二《二合一离线总包》",
+                )
+            vdb_meta = up_res.get("vulndb_update") or {}
+            return {
+                "ok": True,
+                **up_res,
+                "sha256_verified": True,
+                "previous_version": vdb_meta.get("previous_version", ""),
+                "new_version": vdb_meta.get("new_version", ""),
+                "added_count": vdb_meta.get("added_count", 0),
+                "updated_count": vdb_meta.get("updated_count", 0),
+                "total_rules": vdb_meta.get("total_rules", 0),
+                "kev_count": vdb_meta.get("kev_count", 0),
+                "sample_new_cves": vdb_meta.get("sample_new_cves", []),
+            }
         data = json.loads(raw.decode("utf-8"))
         merged = verify_and_merge_vulndb_package(data, source_label="offline_vulndb_upload")
         reeval = reevaluate_stored_hosts(discovered_via="vulndb_import")
@@ -530,6 +579,8 @@ async def api_import_vulndb_and_reeval(file: UploadFile = File(...)):
             "sample_new_cves": merged["sample_new_cves"],
             "reeval_report": reeval,
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"导入离线漏洞库失败: {exc}")
 

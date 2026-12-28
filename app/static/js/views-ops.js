@@ -119,7 +119,7 @@ window.OpsShield = window.OpsShield || {};
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                   <a class="btn btn-sm" href="${esc(built.download_url)}">下载二合一 .zip 总包</a>
-                  <button class="btn btn-sm btn-primary" onclick="OpsShield.setWorkMode('intranet');OpsShield.navigate('patcher')">前往内网端上传/热修复</button>
+                  <button class="btn btn-sm btn-primary" onclick="OpsShield.openPatcherUpload()">前往内网端上传/热修复</button>
                 </div>
               </div>`
             : ""
@@ -597,7 +597,7 @@ window.OpsShield = window.OpsShield || {};
                 </div>
                 <div style="display:flex;gap:8px;">
                   ${res.id ? `<a class="btn btn-sm" href="/api/bundles/${res.id}/download">下载 .zip 离线包</a>` : ""}
-                  <button class="btn btn-sm btn-primary" onclick="OpsShield.setWorkMode('intranet');OpsShield.navigate('patcher')">前往离线热修复流水线</button>
+                  <button class="btn btn-sm btn-primary" onclick="OpsShield.openPatcherUpload()">前往离线热修复流水线</button>
                 </div>
               </div>`;
           }
@@ -621,6 +621,13 @@ window.OpsShield = window.OpsShield || {};
    * VIEW 5: Zero-Downtime Patch Orchestration Center
    * ========================================================================= */
   ns.preselectedFindingIds = null;
+  ns.patcherShowUploadBox = false;
+
+  ns.openPatcherUpload = function () {
+    ns.patcherShowUploadBox = true;
+    ns.setWorkMode("intranet");
+    ns.navigate("patcher");
+  };
 
   ns.jumpToPatch = function (ids) {
     ns.preselectedFindingIds = ids;
@@ -715,14 +722,21 @@ window.OpsShield = window.OpsShield || {};
               <option value="">自动匹配最新离线包 / 仅内存重载</option>
               ${bundles.map((b, i) => `<option value="${b.id}" ${i === 0 ? "selected" : ""}>#${b.id} ${esc(b.name)} (匹配 ${b.live_matched_findings_count} 项)</option>`).join("")}
             </select>
-            <button class="btn btn-sm" id="btnToggleUploadBox">上传离线包 (.zip / .rpm / .deb / .msu)</button>
+            <button class="btn btn-sm ${ns.patcherShowUploadBox || bundles.length === 0 ? "btn-primary" : ""}" id="btnToggleUploadBox">导入二合一总包 / 离线包</button>
           </div>
         </div>
         <div class="panel-body">
-          <div id="uploadArtifactBox" class="dropzone hidden" style="margin-bottom:14px;">
-            <div class="fw-600" style="margin-bottom:6px;">上传方案二《二合一离线总包》(.zip) / 标准离线补丁包 (.zip) / 单个官方包 (.rpm / .deb / .msu)</div>
+          <div id="uploadArtifactBox" class="dropzone ${ns.patcherShowUploadBox || bundles.length === 0 ? "" : "hidden"}" style="margin-bottom:14px;">
+            <div class="fw-600" style="margin-bottom:6px;">拖拽或选择方案二《二合一离线总包》(.zip) / 标准补丁包 (.zip) / 单个官方包 (.rpm / .deb / .msu)</div>
             <div class="text-xs text-muted" style="margin-bottom:10px;">若检测到 <span class="mono">bundle_type=all_in_one</span>，将自动在一个原子流程内完成：① 验签升库 → ② 免连机秒级重算 → ③ 补丁包验签入库配对！</div>
-            <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <div style="display:flex;justify-content:center;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+              <label class="btn btn-sm" style="cursor:pointer;">
+                选择离线包文件
+                <input type="file" id="artifactFileInput" accept=".zip,.rpm,.deb,.msu,.gz,.tgz,.xz" class="hidden" />
+              </label>
+              <span class="text-xs text-secondary mono" id="artifactFileLabel">未选择文件（支持直接拖拽至此区域）</span>
+            </div>
+            <div id="singlePkgFields" class="hidden" style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
               <select class="select" id="upOs" style="width:180px;">
                 <option value="kylin-server">银河麒麟服务器 V10</option>
                 <option value="kylin-desktop">银河麒麟桌面 V10</option>
@@ -735,9 +749,9 @@ window.OpsShield = window.OpsShield || {};
                 <option value="x86_64">x86_64</option>
               </select>
               <input class="input" id="upComp" style="width:140px;" placeholder="组件名(单包选填)" />
-              <input type="file" id="artifactFileInput" accept=".zip,.rpm,.deb,.msu,.gz,.tgz,.xz" />
             </div>
             <button class="btn btn-primary btn-sm" id="btnDoUploadArtifact">校验 SHA256 并导入制品库</button>
+            <div id="uploadArtifactFeedback" style="margin-top:10px;text-align:left;"></div>
           </div>
 
           ${
@@ -850,7 +864,9 @@ window.OpsShield = window.OpsShield || {};
     }
 
     document.getElementById("btnToggleUploadBox").onclick = () => {
-      document.getElementById("uploadArtifactBox").classList.toggle("hidden");
+      const box = document.getElementById("uploadArtifactBox");
+      const nowHidden = box.classList.toggle("hidden");
+      ns.patcherShowUploadBox = !nowHidden;
     };
 
     const dismissAio = document.getElementById("btnDismissAioBanner");
@@ -861,16 +877,84 @@ window.OpsShield = window.OpsShield || {};
       };
     }
 
+    // Unified file selection & drag-and-drop state for Patcher upload dropzone
+    let selectedArtifactFile = null;
+    const dropzone = document.getElementById("uploadArtifactBox");
+    const fileInput = document.getElementById("artifactFileInput");
+    const fileLabel = document.getElementById("artifactFileLabel");
+    const singleFields = document.getElementById("singlePkgFields");
+    const feedbackEl = document.getElementById("uploadArtifactFeedback");
+
+    const formatBytes = (n) => {
+      if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+      if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+      return `${n} B`;
+    };
+
+    const applySelectedArtifact = (file) => {
+      selectedArtifactFile = file || null;
+      if (feedbackEl) feedbackEl.innerHTML = "";
+      if (!file) {
+        if (fileLabel) fileLabel.textContent = "未选择文件（支持直接拖拽至此区域）";
+        if (singleFields) singleFields.classList.add("hidden");
+        return;
+      }
+      const isZip = file.name.toLowerCase().endsWith(".zip");
+      if (fileLabel) fileLabel.textContent = `${file.name} (${formatBytes(file.size)})`;
+      if (singleFields) singleFields.classList.toggle("hidden", isZip);
+      if (feedbackEl) {
+        feedbackEl.innerHTML = isZip
+          ? `<div class="alert-strip info" style="margin-bottom:0;"><div>已识别 <span class="mono">.zip</span> 离线包：若为二合一总包，将自动执行「① 验签升库 → ② 免连机重算 → ③ 补丁包配对」三步闭环。</div></div>`
+          : `<div class="alert-strip info" style="margin-bottom:0;"><div>已识别单个安装包：请确认上方操作系统与 CPU 架构后点击导入。</div></div>`;
+      }
+    };
+
+    if (fileInput) {
+      fileInput.onchange = () => applySelectedArtifact(fileInput.files[0]);
+    }
+    if (dropzone) {
+      ["dragenter", "dragover"].forEach((evt) => {
+        dropzone.addEventListener(evt, (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          dropzone.classList.add("dragover");
+        });
+      });
+      ["dragleave", "drop"].forEach((evt) => {
+        dropzone.addEventListener(evt, (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          dropzone.classList.remove("dragover");
+        });
+      });
+      dropzone.addEventListener("drop", (ev) => {
+        const files = ev.dataTransfer && ev.dataTransfer.files;
+        if (files && files.length) {
+          applySelectedArtifact(files[0]);
+        }
+      });
+    }
+
     document.getElementById("btnDoUploadArtifact").onclick = async () => {
-      const inp = document.getElementById("artifactFileInput");
-      if (!inp.files.length) return ns.toast("请先选择要上传的离线包文件", "warning");
+      const btn = document.getElementById("btnDoUploadArtifact");
+      const file = selectedArtifactFile || (fileInput && fileInput.files && fileInput.files[0]);
+      if (!file) {
+        if (feedbackEl) feedbackEl.innerHTML = `<div class="alert-strip warning" style="margin-bottom:0;">请先选择或拖拽要上传的离线包文件 (.zip / .rpm / .deb / .msu)。</div>`;
+        return ns.toast("请先选择要上传的离线包文件", "warning");
+      }
       const fd = new FormData();
-      fd.append("file", inp.files[0]);
+      fd.append("file", file);
       fd.append("os_family", document.getElementById("upOs").value);
       fd.append("arch", document.getElementById("upArch").value);
       fd.append("component", document.getElementById("upComp").value);
+
+      btn.disabled = true;
+      btn.textContent = "正在验签并导入...";
+      if (feedbackEl) feedbackEl.innerHTML = `<div class="alert-strip info" style="margin-bottom:0;">正在校验 <span class="mono">${esc(file.name)}</span> 的 SHA256 与清单结构...</div>`;
+      if (ns.motion) ns.motion.setScanningState(true);
       try {
         const res = await ns.api("/api/bundles/upload", { method: "POST", body: fd });
+        ns.patcherShowUploadBox = false;
         if (res.bundle_type === "all_in_one" && res.three_step_summary) {
           ns.latestAllInOneResult = res;
           const s = res.three_step_summary;
@@ -880,12 +964,18 @@ window.OpsShield = window.OpsShield || {};
           );
           await ns.refreshIntelStatus();
         } else {
-          ns.toast(`离线包验签入库成功！SHA256=${res.sha256.slice(0, 12)}，匹配 ${res.matched_findings_count} 项漏洞`, "success");
+          ns.toast(`离线包验签入库成功！SHA256=${(res.sha256 || "").slice(0, 12)}，匹配 ${res.matched_findings_count} 项漏洞`, "success");
         }
+        await ns.refreshBadgesOnly();
         ns.renderPatcher();
-        ns.refreshBadgesOnly();
       } catch (e) {
+        if (feedbackEl) feedbackEl.innerHTML = `<div class="alert-strip danger" style="margin-bottom:0;"><strong>导入失败：</strong>${esc(e.message)}</div>`;
         ns.toast(e.message, "error");
+        btn.disabled = false;
+        btn.textContent = "校验 SHA256 并导入制品库";
+      } finally {
+        if (fileInput) fileInput.value = "";
+        if (ns.motion) ns.motion.setScanningState(false);
       }
     };
 

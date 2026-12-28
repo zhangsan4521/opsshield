@@ -103,8 +103,8 @@ window.OpsShield = window.OpsShield || {};
         <button class="btn btn-primary btn-sm" id="modalBtnSyncIntel">立即联网拉取最新 CVE (OSV + KEV)</button>
         <a class="btn btn-sm" href="/api/intel/vulndb/export">下载离线漏洞库包（方案一）</a>
         <label class="btn btn-sm" style="cursor:pointer;">
-          导入离线漏洞库包并秒级重算
-          <input type="file" id="modalVulnDbFile" accept=".json" class="hidden" />
+          导入离线漏洞库包 / 二合一包 (.json / .zip)
+          <input type="file" id="modalVulnDbFile" accept=".json,.zip" class="hidden" />
         </label>
       </div>
 
@@ -154,8 +154,23 @@ window.OpsShield = window.OpsShield || {};
       if (!file) return;
       const fd = new FormData();
       fd.append("file", file);
+      const fb = document.getElementById("modalIntelFeedback");
+      if (fb) fb.innerHTML = `<div class="alert-strip info">正在验签并导入 <span class="mono">${esc(file.name)}</span>...</div>`;
       try {
         const res = await ns.api("/api/intel/vulndb/import", { method: "POST", body: fd });
+        if (res.bundle_type === "all_in_one" && res.three_step_summary) {
+          ns.latestAllInOneResult = res;
+          const s = res.three_step_summary;
+          ns.toast(
+            `二合一总包单次导入三步就绪：库→${s.step1_catalog_version}，重算新发现 ${s.step2_newly_discovered_count} 洞，${s.step3_verified_packages} 补丁包配对完成！`,
+            "success"
+          );
+          ns.closeModal();
+          await ns.refreshIntelStatus();
+          await ns.refreshBadgesOnly();
+          ns.navigate("patcher");
+          return;
+        }
         ns.latestReevalReport = res;
         ns.toast(`离线漏洞库已升级至 ${res.new_version}，免连机重算新发现 ${res.reeval_report.newly_discovered_count} 个漏洞！`, "success");
         ns.closeModal();
@@ -163,7 +178,10 @@ window.OpsShield = window.OpsShield || {};
         await ns.refreshBadgesOnly();
         ns.navigate("scanner");
       } catch (e) {
+        if (fb) fb.innerHTML = `<div class="alert-strip danger">${esc(e.message)}</div>`;
         ns.toast(e.message, "error");
+      } finally {
+        ev.target.value = "";
       }
     };
   };

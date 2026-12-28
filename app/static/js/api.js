@@ -23,8 +23,15 @@ window.OpsShield = window.OpsShield || {};
     if (!resp.ok) {
       let msg = `请求失败 (${resp.status})`;
       try {
-        const err = await resp.json();
-        msg = err.detail || err.message || msg;
+        const text = await resp.text();
+        if (text) {
+          try {
+            const err = JSON.parse(text);
+            msg = err.detail || err.message || msg;
+          } catch (_) {
+            msg = `${msg}: ${text.slice(0, 200)}`;
+          }
+        }
       } catch (_) {}
       throw new Error(msg);
     }

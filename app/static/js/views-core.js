@@ -826,9 +826,9 @@ window.OpsShield = window.OpsShield || {};
             <div class="text-xs text-muted">上传外网导出的 <span class="mono">opsshield_vulndb_*.json</span>，SHA256 验签并基于存量底账秒级重算。</div>
           </div>
           <div class="path-card-actions">
-            <label class="btn btn-sm btn-primary" style="cursor:pointer;">
+            <label class="btn btn-sm btn-primary" style="cursor:pointer;" title="支持导入方案一 .json 漏洞库或方案二二合一 .zip 总包">
               导入漏洞库包
-              <input type="file" id="catalogFileInput" accept=".json" class="hidden" />
+              <input type="file" id="catalogFileInput" accept=".json,.zip" class="hidden" />
             </label>
             <button class="btn btn-sm" id="btnInstantReeval" title="不连机直接用当前漏洞库重算存量底账">现库重算</button>
           </div>
@@ -844,7 +844,11 @@ window.OpsShield = window.OpsShield || {};
           </div>
           <div class="path-card-actions">
             <button class="btn btn-sm btn-emerald" id="btnExportSbom">导出 SBOM 快照</button>
-            <button class="btn btn-sm" onclick="OpsShield.navigate('patcher')">导入二合一包</button>
+            <label class="btn btn-sm btn-primary" style="cursor:pointer;" id="lblScannerAllInOne" title="直接选择二合一离线总包 (.zip)，自动执行升库 → 重算 → 补丁配对">
+              导入二合一包 (.zip)
+              <input type="file" id="scannerAllInOneInput" accept=".zip" class="hidden" />
+            </label>
+            <button class="btn btn-sm" type="button" onclick="OpsShield.openPatcherUpload && OpsShield.openPatcherUpload()" title="前往离线热修复页面拖拽上传">热修复页上传</button>
           </div>
         </div>
       </section>
@@ -1011,8 +1015,21 @@ window.OpsShield = window.OpsShield || {};
       if (!file) return;
       const fd = new FormData();
       fd.append("file", file);
+      if (ns.motion) ns.motion.setScanningState(true);
       try {
         const res = await ns.api("/api/intel/vulndb/import", { method: "POST", body: fd });
+        if (res.bundle_type === "all_in_one" && res.three_step_summary) {
+          ns.latestAllInOneResult = res;
+          const s = res.three_step_summary;
+          ns.toast(
+            `二合一总包单次导入三步就绪：库→${s.step1_catalog_version}，重算新发现 ${s.step2_newly_discovered_count} 洞，${s.step3_verified_packages} 补丁包配对完成！`,
+            "success"
+          );
+          await ns.refreshIntelStatus();
+          await ns.refreshBadgesOnly();
+          ns.navigate("patcher");
+          return;
+        }
         ns.latestReevalReport = res;
         ns.toast(
           `离线漏洞库已升级至 ${res.new_version}（+${res.added_count} 规则），免连机重算新检出 ${res.reeval_report.newly_discovered_count} 个漏洞！`,
@@ -1023,8 +1040,48 @@ window.OpsShield = window.OpsShield || {};
         ns.renderScanner();
       } catch (e) {
         ns.toast(e.message, "error");
+      } finally {
+        ev.target.value = "";
+        if (ns.motion) ns.motion.setScanningState(false);
       }
     };
+
+    const scannerAioInput = document.getElementById("scannerAllInOneInput");
+    if (scannerAioInput) {
+      scannerAioInput.onchange = async (ev) => {
+        const file = ev.target.files[0];
+        if (!file) return;
+        const lbl = document.getElementById("lblScannerAllInOne");
+        if (lbl) lbl.classList.add("disabled");
+        if (ns.motion) ns.motion.setScanningState(true);
+        ns.toast(`正在校验并导入二合一总包 ${file.name}...`, "info");
+        const fd = new FormData();
+        fd.append("file", file);
+        try {
+          const res = await ns.api("/api/bundles/upload", { method: "POST", body: fd });
+          if (res.bundle_type === "all_in_one" && res.three_step_summary) {
+            ns.latestAllInOneResult = res;
+            const s = res.three_step_summary;
+            ns.toast(
+              `二合一总包单次导入三步就绪：库→${s.step1_catalog_version}，重算新发现 ${s.step2_newly_discovered_count} 洞，${s.step3_verified_packages} 补丁包配对完成！`,
+              "success"
+            );
+            await ns.refreshIntelStatus();
+          } else {
+            ns.toast(`离线包验签入库成功！SHA256=${(res.sha256 || "").slice(0, 12)}，匹配 ${res.matched_findings_count} 项漏洞`, "success");
+          }
+          await ns.refreshBadgesOnly();
+          ns.patcherShowUploadBox = false;
+          ns.navigate("patcher");
+        } catch (e) {
+          ns.toast(e.message, "error");
+        } finally {
+          ev.target.value = "";
+          if (lbl) lbl.classList.remove("disabled");
+          if (ns.motion) ns.motion.setScanningState(false);
+        }
+      };
+    }
   };
 
   ns.exportSbomFlow = async function () {
