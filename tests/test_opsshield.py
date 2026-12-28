@@ -515,3 +515,101 @@ def test_per_item_manual_verification_and_l4_signoff(client: TestClient):
     assert l4_note in rep_md and "手动验证" in rep_md
     rep_html = client.get("/api/reports/export?fmt=html").text
     assert l4_note in rep_html and "手动验证" in rep_html
+
+
+def test_v2_intelligence_mission_waves_and_blast_radius(client: TestClient):
+    # 1. Mission overview returns shield score, 3 smart waves, host health strip & offline copilot status
+    res = client.get("/api/intelligence/mission")
+    assert res.status_code == 200
+    m = res.json()
+    assert 0 <= m["shield_score"]["score"] <= 100
+    assert m["shield_score"]["projected_after_wave1"] >= m["shield_score"]["score"]
+    assert len(m["waves"]) == 3
+    assert [w["id"] for w in m["waves"]] == ["wave_1", "wave_2", "wave_3"]
+    assert m["waves"][0]["count"] >= 1
+    assert len(m["host_health"]) >= 3
+    assert m["copilot_status"]["engine_mode"] == "offline_graph"
+
+    # 2. Blast-radius simulator builds 4-stage dependency chain & preserves L4 hard lock
+    w1_fid = m["waves"][0]["finding_ids"][0]
+    br1 = client.get(f"/api/intelligence/blast-radius/{w1_fid}")
+    assert br1.status_code == 200
+    d1 = br1.json()
+    assert len(d1["chain"]) == 4
+    assert [c["key"] for c in d1["chain"]] == ["package", "runtime", "exposure", "impact"]
+    assert 1 <= d1["risk_score"] <= 100
+    assert d1["reboot_policy"] == "none"
+
+    if m["waves"][2]["finding_ids"]:
+        w3_fid = m["waves"][2]["finding_ids"][0]
+        br3 = client.get(f"/api/intelligence/blast-radius/{w3_fid}")
+        assert br3.status_code == 200
+        assert br3.json()["reboot_policy"] == "manual_window_only"
+
+    # 3. Execute Wave 1 in dry_run mode — returns generated scripts without mutating findings
+    ex = client.post("/api/intelligence/waves/wave_1/execute", json={"mode": "dry_run"})
+    assert ex.status_code == 200
+    ex_data = ex.json()
+    assert ex_data["wave_id"] == "wave_1"
+    assert len(ex_data["generated_scripts"]) >= 1
+
+    # 4. Version bumped to 2.0.0
+    health = client.get("/api/health").json()
+    assert health["version"] == "2.0.0"
+
+
+def test_v2_copilot_offline_queries_and_llm_config_redaction(client: TestClient):
+    # 1. Natural language Kylin ARM64 query
+    q1 = client.post(
+        "/api/intelligence/copilot/query",
+        json={"query": "哪些麒麟 ARM64 主机存在在野利用高危漏洞且可零中断修复？"},
+    )
+    assert q1.status_code == 200
+    a1 = q1.json()
+    assert a1["engine_mode"] == "offline_graph"
+    assert a1["total_matches"] >= 1
+    assert any(m["arch"] == "aarch64" for m in a1["matches"])
+    assert len(a1["actions"]) >= 1
+
+    # 2. Backport explanation query
+    q2 = client.post("/api/intelligence/copilot/query", json={"query": "解释 Backport 安全免升"})
+    assert q2.status_code == 200
+    assert q2.json()["intent"] == "backport_explain"
+    assert q2.json()["total_matches"] >= 1
+
+    # 3. Executive Chinese summary report query
+    q3 = client.post("/api/intelligence/copilot/query", json={"query": "生成面向管理层的本周零中断修复中文周报"})
+    assert q3.status_code == 200
+    assert q3.json()["intent"] == "executive_report"
+    assert "安全指数" in q3.json()["markdown"]
+
+    # 4. LLM config persistence & strict API key redaction + graceful fallback when unreachable
+    put_res = client.put(
+        "/api/intelligence/copilot/config",
+        json={
+            "enabled": True,
+            "provider": "openai_compatible",
+            "endpoint_url": "http://127.0.0.1:19999/v1/chat/completions",
+            "model": "qwen2.5-7b-instruct",
+            "api_key": "SUPER_SECRET_INTRANET_KEY_123",
+            "timeout_sec": 2,
+        },
+    )
+    assert put_res.status_code == 200
+    cfg = put_res.json()
+    assert cfg["enabled"] is True
+    assert cfg["has_api_key"] is True
+    assert cfg["api_key"] == "******"
+    assert "SUPER_SECRET" not in json.dumps(cfg)
+
+    # Calling Copilot with unreachable intranet LLM degrades cleanly to offline graph
+    q_fb = client.post("/api/intelligence/copilot/query", json={"query": "推荐最先修复的漏洞", "use_llm": True})
+    assert q_fb.status_code == 200
+    assert q_fb.json()["engine_mode"] == "offline_graph"
+    assert q_fb.json()["degraded_to_offline"] is True
+
+    # Reset LLM config disabled
+    client.put(
+        "/api/intelligence/copilot/config",
+        json={"enabled": False, "provider": "ollama", "endpoint_url": "http://127.0.0.1:11434/api/chat", "model": "qwen2.5:7b"},
+    )

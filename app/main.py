@@ -17,9 +17,11 @@ from app.database import add_audit_log, get_conn, init_db, now_iso, redact_dict,
 from app.schemas import (
     BuildAllInOneRequest,
     BuildBundleRequest,
+    CopilotQueryRequest,
     HostCreate,
     HostUpdate,
     IntelSyncRequest,
+    LlmConfigUpdate,
     ManifestExportRequest,
     ManualVerifyRequest,
     PatchPlanRequest,
@@ -29,6 +31,7 @@ from app.schemas import (
     SbomCollideRequest,
     SbomExportRequest,
     ScanRequest,
+    WaveExecuteRequest,
 )
 from app.services.downloader import (
     build_all_in_one_bundle,
@@ -42,6 +45,14 @@ from app.services.intel_sync import (
     get_intel_status,
     sync_public_intel,
     verify_and_merge_vulndb_package,
+)
+from app.services.intelligence import (
+    get_llm_config,
+    get_mission_overview,
+    get_waves_overview,
+    query_copilot,
+    save_llm_config,
+    simulate_blast_radius,
 )
 from app.services.manifest import (
     collide_sbom_with_catalog,
@@ -1017,3 +1028,64 @@ def api_export_report(fmt: str = Query(default="html", pattern="^(html|md|json)$
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# 7. OpsShield V2.0 Intelligence, Waves, Blast-Radius & Pluggable AI Copilot
+# ---------------------------------------------------------------------------
+@app.get("/api/intelligence/mission")
+def api_intelligence_mission():
+    return get_mission_overview()
+
+
+@app.get("/api/intelligence/waves")
+def api_intelligence_waves():
+    return get_waves_overview()
+
+
+@app.get("/api/intelligence/blast-radius/{finding_id}")
+def api_intelligence_blast_radius(finding_id: int):
+    try:
+        return simulate_blast_radius(finding_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/intelligence/waves/{wave_id}/execute")
+def api_intelligence_execute_wave(wave_id: str, payload: WaveExecuteRequest):
+    waves_data = get_waves_overview()["waves"]
+    wave = next((w for w in waves_data if w["id"] == wave_id), None)
+    if not wave:
+        raise HTTPException(status_code=404, detail=f"未找到波次: {wave_id}")
+    if not wave["finding_ids"]:
+        raise HTTPException(status_code=400, detail=f"{wave['code']} 当前没有待执行的开放漏洞")
+    bundle_id = payload.bundle_id if payload.bundle_id is not None else wave.get("matched_bundle_id")
+    try:
+        res = execute_patch_orchestration(
+            finding_ids=wave["finding_ids"],
+            mode=payload.mode,
+            bundle_id=bundle_id,
+            job_name=f"{wave['code']} ({payload.mode})",
+            simulate_probe_failure=payload.simulate_probe_failure,
+        )
+        res["wave_id"] = wave_id
+        return res
+    except SecurityPolicyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/intelligence/copilot/query")
+def api_intelligence_copilot_query(payload: CopilotQueryRequest):
+    return query_copilot(query=payload.query, use_llm=payload.use_llm, host_id=payload.host_id)
+
+
+@app.get("/api/intelligence/copilot/config")
+def api_intelligence_get_llm_config():
+    return get_llm_config(redact=True)
+
+
+@app.put("/api/intelligence/copilot/config")
+def api_intelligence_update_llm_config(payload: LlmConfigUpdate):
+    return save_llm_config(payload.model_dump())

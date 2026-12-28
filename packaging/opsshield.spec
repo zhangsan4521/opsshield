@@ -42,6 +42,7 @@ hiddenimports = [
     "app.services.downloader",
     "app.services.patcher",
     "app.services.intel_sync",
+    "app.services.intelligence",
     "paramiko",
     "cryptography",
     "bcrypt",

@@ -1,4 +1,4 @@
-/* OpsShield Kinetic Motion Engine — Zero-Dependency, Air-Gap Ready */
+/* OpsShield V2.0 Kinetic Motion Engine — Offline GSAP v3.13 + Air-Gap Ready */
 window.OpsShield = window.OpsShield || {};
 
 (function (ns) {
@@ -6,9 +6,23 @@ window.OpsShield = window.OpsShield || {};
     ? window.matchMedia("(prefers-reduced-motion: reduce)")
     : { matches: false };
 
+  const gsapRef = window.gsap || null;
+  if (gsapRef) {
+    try {
+      const plugins = [];
+      if (window.Flip) plugins.push(window.Flip);
+      if (window.Observer) plugins.push(window.Observer);
+      if (window.TextPlugin) plugins.push(window.TextPlugin);
+      if (window.ScrollTrigger) plugins.push(window.ScrollTrigger);
+      if (plugins.length) gsapRef.registerPlugin(...plugins);
+    } catch (_) {}
+  }
+
   function isReducedMotion() {
     return Boolean(prefersReducedQuery.matches);
   }
+
+  const mm = gsapRef && typeof gsapRef.matchMedia === "function" ? gsapRef.matchMedia() : null;
 
   /* -------------------------------------------------------------------------
    * 1. Interactive Precision Dot-Lattice Canvas (Theme-Aware & Idle-Paused)
@@ -376,29 +390,147 @@ window.OpsShield = window.OpsShield || {};
     container.classList.remove("bars-revealed");
 
     const reduced = isReducedMotion();
-    const chunks = container.querySelectorAll("[data-stagger]");
-    chunks.forEach((el, idx) => {
-      const explicitIdx = Number(el.dataset.stagger);
-      const order = Number.isFinite(explicitIdx) && el.dataset.stagger !== "" ? explicitIdx : Math.min(idx, 6);
-      el.style.setProperty("--stagger-idx", String(order));
-      el.classList.remove("stagger-in");
-      if (!reduced) {
-        void el.offsetWidth;
-      }
-      el.classList.add("stagger-in");
-    });
+    const chunks = Array.from(container.querySelectorAll("[data-stagger]"));
 
-    // Sweep telemetry bars & rings smoothly on next frame
-    requestAnimationFrame(() => {
+    if (gsapRef && !reduced && chunks.length) {
+      gsapRef.killTweensOf(chunks);
+      gsapRef.fromTo(
+        chunks,
+        { opacity: 0, y: 12 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.42,
+          stagger: 0.045,
+          ease: "power3.out",
+          clearProps: "transform",
+        }
+      );
+      chunks.forEach((el) => el.classList.add("stagger-in"));
+    } else {
+      chunks.forEach((el, idx) => {
+        const explicitIdx = Number(el.dataset.stagger);
+        const order = Number.isFinite(explicitIdx) && el.dataset.stagger !== "" ? explicitIdx : Math.min(idx, 6);
+        el.style.setProperty("--stagger-idx", String(order));
+        el.classList.remove("stagger-in");
+        if (!reduced) void el.offsetWidth;
+        el.classList.add("stagger-in");
+      });
+    }
+
+    // Animate Shield Pulse / telemetry SVG progress rings via GSAP
+    const rings = Array.from(container.querySelectorAll(".ring-progress[data-target-offset], .shield-ring-progress[data-target-offset]"));
+    if (gsapRef && !reduced && rings.length) {
+      rings.forEach((circle) => {
+        const target = Number(circle.dataset.targetOffset);
+        if (Number.isFinite(target)) {
+          gsapRef.to(circle, {
+            strokeDashoffset: target,
+            duration: 0.72,
+            ease: "power2.out",
+          });
+        }
+      });
+    } else {
       requestAnimationFrame(() => {
-        container.classList.add("bars-revealed");
-        container.querySelectorAll(".ring-progress[data-target-offset]").forEach((circle) => {
-          circle.style.strokeDashoffset = circle.dataset.targetOffset;
+        requestAnimationFrame(() => {
+          rings.forEach((circle) => {
+            circle.style.strokeDashoffset = circle.dataset.targetOffset;
+          });
         });
       });
+    }
+
+    // Illuminate Blast-Radius chain nodes sequentially when present
+    const brNodes = Array.from(container.querySelectorAll(".br-node"));
+    if (gsapRef && !reduced && brNodes.length) {
+      gsapRef.fromTo(
+        brNodes,
+        { opacity: 0.25, y: 6, scale: 0.99 },
+        { opacity: 1, y: 0, scale: 1, duration: 0.24, stagger: 0.035, ease: "power2.out", clearProps: "transform,opacity" }
+      );
+    }
+
+    requestAnimationFrame(() => {
+      container.classList.add("bars-revealed");
     });
 
+    attachMagneticButtons(container);
     animateCounters(container);
+  }
+
+  /* -------------------------------------------------------------------------
+   * 4b. GSAP Flip Continuity & Magnetic Tactile Micro-interactions
+   * ------------------------------------------------------------------------- */
+  function flipTransition(selectorOrEls, mutateFn, opts = {}) {
+    const canFlip = Boolean(gsapRef && window.Flip && !isReducedMotion());
+    if (!canFlip) {
+      if (typeof mutateFn === "function") mutateFn();
+      return;
+    }
+    try {
+      const state = window.Flip.getState(selectorOrEls);
+      if (typeof mutateFn === "function") mutateFn();
+      window.Flip.from(state, {
+        duration: opts.duration || 0.42,
+        ease: opts.ease || "power3.inOut",
+        absolute: opts.absolute !== undefined ? opts.absolute : false,
+        nested: true,
+        stagger: opts.stagger || 0,
+      });
+    } catch (_) {
+      if (typeof mutateFn === "function") mutateFn();
+    }
+  }
+
+  function animateCopilotAnswer(container) {
+    if (!container) return;
+    const items = Array.from(container.querySelectorAll(".copilot-anim"));
+    if (!items.length) return;
+    if (gsapRef && !isReducedMotion()) {
+      gsapRef.killTweensOf(items);
+      gsapRef.fromTo(
+        items,
+        { opacity: 0, y: 10 },
+        { opacity: 1, y: 0, duration: 0.32, stagger: 0.04, ease: "power3.out", clearProps: "transform" }
+      );
+    }
+  }
+
+  function attachMagneticButtons(root = document) {
+    if (!gsapRef || isReducedMotion()) return;
+    const canHover = window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    if (!canHover) return;
+    root.querySelectorAll(".btn-magnetic").forEach((btn) => {
+      if (btn.dataset.magBound === "1") return;
+      btn.dataset.magBound = "1";
+      const qx = gsapRef.quickTo(btn, "x", { duration: 0.25, ease: "power2.out" });
+      const qy = gsapRef.quickTo(btn, "y", { duration: 0.25, ease: "power2.out" });
+      btn.addEventListener("pointermove", (ev) => {
+        const r = btn.getBoundingClientRect();
+        const dx = ((ev.clientX - (r.left + r.width / 2)) / (r.width / 2)) * 3;
+        const dy = ((ev.clientY - (r.top + r.height / 2)) / (r.height / 2)) * 2.5;
+        qx(dx);
+        qy(dy);
+      });
+      btn.addEventListener("pointerleave", () => {
+        qx(0);
+        qy(0);
+      });
+      btn.addEventListener("pointerdown", () => {
+        gsapRef.to(btn, { scale: 0.97, duration: 0.09, ease: "power2.out" });
+      });
+      btn.addEventListener("pointerup", () => {
+        gsapRef.to(btn, { scale: 1, duration: 0.16, ease: "power2.out" });
+      });
+    });
+  }
+
+  if (mm) {
+    mm.add("(prefers-reduced-motion: reduce)", () => {
+      document.documentElement.classList.add("reduced-motion");
+      return () => document.documentElement.classList.remove("reduced-motion");
+    });
   }
 
   /* -------------------------------------------------------------------------
@@ -514,6 +646,8 @@ window.OpsShield = window.OpsShield || {};
   }
 
   ns.motion = {
+    gsapLoaded: Boolean(gsapRef),
+    flipLoaded: Boolean(window.Flip),
     isReducedMotion,
     initAmbientCanvas,
     refreshAmbientTheme,
@@ -522,6 +656,9 @@ window.OpsShield = window.OpsShield || {};
     updateSlidingIndicator,
     animateCounters,
     choreographView,
+    flipTransition,
+    animateCopilotAnswer,
+    attachMagneticButtons,
     transitionTheme,
     setScanningState,
     cancelOverlayClose,

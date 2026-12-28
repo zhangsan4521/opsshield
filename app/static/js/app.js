@@ -1,10 +1,10 @@
-/* OpsShield SPA Router, Dual Work Mode Switcher, Spotlight FX & Ctrl+K Tactical Command Deck */
+/* OpsShield V2.0 SPA Router, 4-Space Liquid Glass Rail & ⌘K AI Copilot Overlay */
 window.OpsShield = window.OpsShield || {};
 
 (function (ns) {
   let currentView = "dashboard";
-  let currentMode = "intranet"; // 'intranet' (Mode A) | 'online' (Mode B)
-  const THEME_KEY = "opsshield_theme_v26";
+  let currentMode = "intranet";
+  const THEME_KEY = "opsshield_theme_v20";
 
   const VIEW_RENDERERS = {
     dashboard: () => ns.renderDashboard(),
@@ -15,8 +15,26 @@ window.OpsShield = window.OpsShield || {};
     rollback: () => ns.renderRollback(),
   };
 
+  const VIEW_SPACE = {
+    dashboard: "mission",
+    scanner: "discover",
+    assets: "discover",
+    workshop: "discover",
+    patcher: "remediate",
+    rollback: "timeline",
+  };
+
+  const VIEW_SUBTITLE = {
+    dashboard: "智盾总览 · Mission Control",
+    scanner: "发现中心 · 漏洞清单与离线摆渡",
+    assets: "发现中心 · 多架构资产纳管",
+    workshop: "发现中心 · 外网备包与情报工坊",
+    patcher: "热修与验证 · 冲击半径与逐项验真",
+    rollback: "时光回滚 · 快照与合规审计时间轴",
+  };
+
   /* -------------------------------------------------------------------------
-   * Smooth Animated Telemetry Counters (delegates to motion.js engine)
+   * Counters & Badges
    * ------------------------------------------------------------------------- */
   ns.animateCounters = function (root = document) {
     if (ns.motion && typeof ns.motion.animateCounters === "function") {
@@ -24,19 +42,18 @@ window.OpsShield = window.OpsShield || {};
     }
   };
 
-  /* -------------------------------------------------------------------------
-   * Sidebar Badges & Vulnerability DB Status Pill
-   * ------------------------------------------------------------------------- */
   ns.updateSidebarBadges = function (kpis, lastScanAt) {
     const set = (id, val) => {
       const el = document.getElementById(id);
-      if (el) el.textContent = String(val);
+      if (el) el.textContent = String(val ?? 0);
     };
-    set("navHostCount", kpis.total_hosts);
-    set("navOpenVulnCount", kpis.open_vulns);
-    set("navBundleCount", kpis.bundles_ready);
-    set("navSnapCount", kpis.snapshots_total);
+    set("navHostCount", kpis.total_hosts ?? 0);
+    set("navOpenVulnCount", kpis.open_vulns ?? 0);
+    set("navBundleCount", kpis.bundles_ready ?? 0);
+    set("navSnapCount", kpis.snapshots_total ?? 0);
     if (lastScanAt) set("sidebarLastScan", lastScanAt.slice(5, 16));
+    const dot = document.getElementById("navOpenVulnDot");
+    if (dot) dot.classList.toggle("hidden", !(Number(kpis.open_vulns || 0) > 0));
   };
 
   ns.intelStatus = null;
@@ -62,6 +79,14 @@ window.OpsShield = window.OpsShield || {};
     } catch (_) {
       return null;
     }
+  };
+
+  ns.refreshBadgesOnly = async function () {
+    try {
+      const data = await ns.api("/api/dashboard");
+      ns.updateSidebarBadges(data.kpis, data.last_scan_at);
+      await ns.refreshIntelStatus();
+    } catch (_) {}
   };
 
   ns.openVulnDbModal = async function () {
@@ -186,35 +211,21 @@ window.OpsShield = window.OpsShield || {};
     };
   };
 
-  ns.refreshBadgesOnly = async function () {
-    try {
-      const data = await ns.api("/api/dashboard");
-      ns.updateSidebarBadges(data.kpis, data.last_scan_at);
-      await ns.refreshIntelStatus();
-    } catch (_) {}
-  };
-
   ns.setWorkMode = function (mode) {
     currentMode = mode;
-    document.querySelectorAll(".mode-btn").forEach((btn) => {
-      const active = btn.dataset.mode === mode;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", active ? "true" : "false");
-    });
-    const switcher = document.querySelector(".mode-switcher");
-    if (ns.motion && switcher) ns.motion.updateSlidingIndicator(switcher);
   };
 
   ns.navigate = async function (view) {
     if (!VIEW_RENDERERS[view]) view = "dashboard";
     currentView = view;
-    // Keep topbar dual-mode switcher faithfully synced with the active view
     ns.setWorkMode(view === "workshop" ? "online" : "intranet");
-    document.querySelectorAll(".nav-item").forEach((item) => {
-      item.classList.toggle("active", item.dataset.view === view);
+
+    const space = VIEW_SPACE[view] || "mission";
+    document.querySelectorAll(".v2-rail-item").forEach((item) => {
+      item.classList.toggle("active", item.dataset.space === space);
     });
-    const navList = document.querySelector(".nav-list");
-    if (ns.motion && navList) ns.motion.updateSlidingIndicator(navList);
+    const subEl = document.getElementById("spaceSubtitle");
+    if (subEl) subEl.textContent = VIEW_SUBTITLE[view] || "OpsShield 御盾 2.0";
 
     const container = document.getElementById("viewContainer");
     if (ns.motion) ns.motion.setScanningState(true);
@@ -223,21 +234,18 @@ window.OpsShield = window.OpsShield || {};
       if (ns.motion) {
         ns.motion.choreographView(container);
       } else {
-        container.classList.remove("view-enter");
-        void container.offsetWidth;
-        container.classList.add("view-enter");
         ns.animateCounters(container);
       }
       ns.enhanceCodeBlocks(container);
     } catch (e) {
       container.innerHTML = `<div class="alert-strip danger">加载视图失败：${ns.escapeHtml(e.message)}</div>`;
     } finally {
-      if (ns.motion) setTimeout(() => ns.motion.setScanningState(false), 180);
+      if (ns.motion) setTimeout(() => ns.motion.setScanningState(false), 160);
     }
   };
 
   /* -------------------------------------------------------------------------
-   * Theme Switcher (Default: 2026 Obsidian Dark)
+   * Theme Switcher (Obsidian Titanium Dark ⇄ Ceramic Light)
    * ------------------------------------------------------------------------- */
   function applyTheme(theme) {
     document.documentElement.setAttribute("data-theme", theme);
@@ -245,13 +253,8 @@ window.OpsShield = window.OpsShield || {};
     const sun = document.getElementById("themeIconSun");
     const moon = document.getElementById("themeIconMoon");
     if (sun && moon) {
-      if (theme === "dark") {
-        sun.classList.remove("hidden");
-        moon.classList.add("hidden");
-      } else {
-        sun.classList.add("hidden");
-        moon.classList.remove("hidden");
-      }
+      sun.classList.toggle("hidden", theme !== "dark");
+      moon.classList.toggle("hidden", theme === "dark");
     }
   }
 
@@ -261,14 +264,9 @@ window.OpsShield = window.OpsShield || {};
     if (ns.motion && typeof ns.motion.transitionTheme === "function") {
       ns.motion.transitionTheme(next, triggerEl, applyTheme);
     } else {
-      document.documentElement.classList.add("theme-switching");
       applyTheme(next);
-      void document.documentElement.offsetHeight;
-      requestAnimationFrame(() => {
-        document.documentElement.classList.remove("theme-switching");
-      });
     }
-    ns.toast(next === "dark" ? "已切换至「曜石碳黑」外观" : "已切换至「钛金冷白」外观", "info");
+    ns.toast(next === "dark" ? "已切换至「Obsidian Titanium 曜石钛」" : "已切换至「Ceramic Light 陶瓷白」", "info");
   }
 
   ns.openArchModal = function () {
@@ -301,21 +299,18 @@ window.OpsShield = window.OpsShield || {};
   };
 
   /* -------------------------------------------------------------------------
-   * Global Ctrl+K / ⌘K Tactical Command Palette
+   * Global ⌘K Liquid Glass AI Copilot Overlay (Figma Screen 04)
    * ------------------------------------------------------------------------- */
   const COMMANDS = [
-    { id: "nav-dashboard", cat: "视图", title: "安全态势总览", desc: "Bento 遥测指标、环形仪表盘与高优漏洞矩阵", keywords: "dashboard overview home 总览 首页 态势", run: () => ns.navigate("dashboard") },
-    { id: "nav-assets", cat: "视图", title: "多架构资产中心", desc: "管理麒麟 V10 RPM/DEB、Ubuntu、CentOS 与 Windows 主机", keywords: "assets host server 资产 主机 架构", run: () => ns.navigate("assets") },
-    { id: "nav-scanner", cat: "视图", title: "漏洞扫描与离线清单", desc: "Backport 防误报、内存旧库检测、方案一重算与 SBOM 导出", keywords: "scanner cve vuln 漏洞 扫描 清单 sbom", run: () => ns.navigate("scanner") },
-    { id: "nav-workshop", cat: "视图", title: "联网备包与情报工坊", desc: "同步 OSV.dev + CISA KEV、构建二合一离线总包", keywords: "workshop online bundle 备包 外网 情报 二合一", run: () => ns.navigate("workshop") },
-    { id: "nav-patcher", cat: "视图", title: "离线平滑热修复", desc: "L1–L4 策略泳道、干跑预演、灰度执行与自动回滚", keywords: "patcher hotfix canary dry-run 热修 修复 灰度", run: () => ns.navigate("patcher") },
-    { id: "nav-rollback", cat: "视图", title: "回滚快照与审计报告", desc: "查看快照、一键回滚并导出 HTML/MD/JSON 验收报告", keywords: "rollback audit report 回滚 快照 审计 报告", run: () => ns.navigate("rollback") },
-    { id: "act-arch", cat: "架构", title: "打开交互式跨网安全架构图", desc: "Archify 可交互拓扑：检视双域摆渡、源码契约与回滚链路", keywords: "arch archify topology diagram 架构 拓扑 图", run: () => ns.openArchModal() },
-    { id: "act-scan", cat: "执行", title: "立即执行全量只读扫描", desc: "无 Agent 只读采集所有纳管主机的组件与风险基线", keywords: "scan run 扫描 全量", run: () => document.getElementById("btnQuickScan")?.click() },
-    { id: "act-intel", cat: "情报", title: "打开漏洞知识库与公网 CVE 同步中心", desc: "查看运行时版本号、SHA256、KEV 计数并同步或导入离线库", keywords: "intel osv kev vulndb 漏洞库 同步 情报", run: () => ns.openVulnDbModal() },
-    { id: "act-manifest", cat: "导出", title: "导出脱敏需求清单 JSON", desc: "按 OS + 架构自动去重，零敏感凭据", keywords: "manifest export json 需求 清单 导出", run: () => ns.exportManifestFlow && ns.exportManifestFlow() },
-    { id: "act-sbom", cat: "导出", title: "导出脱敏 SBOM 软件版本快照", desc: "用于方案二外网碰撞并打包二合一离线总包", keywords: "sbom export snapshot 快照 方案二 导出", run: () => ns.exportSbomFlow && ns.exportSbomFlow() },
-    { id: "act-theme", cat: "外观", title: "切换曜石暗黑 / 全息钛金浅色主题", desc: "即时切换指挥舱双主题光学系统", keywords: "theme dark light 主题 暗黑 浅色 外观", run: () => toggleTheme() },
+    { id: "nav-dashboard", cat: "空间", title: "智盾总览 Mission Control", desc: "Shield Pulse 安全指数与智能修复波次计划", keywords: "dashboard mission 总览 首页 态势", run: () => ns.navigate("dashboard") },
+    { id: "nav-scanner", cat: "空间", title: "发现中心 · 漏洞清单与 SBOM", desc: "Backport 防误报、方案一重算与二合一离线包导入", keywords: "scanner cve vuln 漏洞 扫描 清单 sbom 发现", run: () => ns.navigate("scanner") },
+    { id: "nav-assets", cat: "空间", title: "发现中心 · 多架构资产", desc: "管理麒麟 ARM64、Ubuntu、CentOS 与 Windows 主机", keywords: "assets host 资产 主机 架构", run: () => ns.navigate("assets") },
+    { id: "nav-workshop", cat: "空间", title: "发现中心 · 外网备包工坊", desc: "同步 OSV.dev + CISA KEV、构建二合一离线总包", keywords: "workshop online bundle 备包 外网 情报 二合一", run: () => ns.navigate("workshop") },
+    { id: "nav-patcher", cat: "空间", title: "热修与逐项验证工作台", desc: "Blast-Radius 冲击半径预演、6 步流水线与 4 项探针验真", keywords: "patcher hotfix verify 热修 修复 验证", run: () => ns.navigate("patcher") },
+    { id: "nav-rollback", cat: "空间", title: "时光回滚与合规审计", desc: "快照回滚与 HTML / MD / JSON 验收报告导出", keywords: "rollback audit report 回滚 快照 审计 报告", run: () => ns.navigate("rollback") },
+    { id: "act-scan", cat: "执行", title: "立即执行全量只读扫描", desc: "无 Agent 只读采集所有纳管主机的软件底账", keywords: "scan run 扫描 全量", run: () => document.getElementById("btnQuickScan")?.click() },
+    { id: "act-intel", cat: "情报", title: "打开漏洞知识库同步中心", desc: "查看 SHA256、KEV 计数并导入/导出离线漏洞库", keywords: "intel osv kev vulndb 漏洞库 同步", run: () => ns.openVulnDbModal() },
+    { id: "act-theme", cat: "外观", title: "切换深色曜石钛 / 浅色陶瓷主题", desc: "平滑圆形转场切换双模设计系统", keywords: "theme dark light 主题 暗黑 浅色", run: () => toggleTheme() },
   ];
 
   let cmdFiltered = [...COMMANDS];
@@ -324,12 +319,13 @@ window.OpsShield = window.OpsShield || {};
   function renderCmdList() {
     const listEl = document.getElementById("cmdList");
     if (!listEl) return;
+    const esc = ns.escapeHtml;
     if (!cmdFiltered.length) {
-      listEl.innerHTML = `<div class="empty-state" style="padding:24px;">未匹配到相关指令，请尝试输入「扫描」「SBOM」「热修」或「主题」。</div>`;
+      listEl.innerHTML = `<div class="text-xs text-muted" style="padding:10px 8px;">未匹配快捷指令 — 按 <kbd>Enter</kbd> 或点击「研判」直接向御盾 AI 副驾提问。</div>`;
       return;
     }
-    const esc = ns.escapeHtml;
     listEl.innerHTML = cmdFiltered
+      .slice(0, 6)
       .map(
         (c, i) => `
       <button type="button" class="cmd-item ${i === cmdActiveIdx ? "active" : ""}" data-cmd-idx="${i}">
@@ -343,10 +339,6 @@ window.OpsShield = window.OpsShield || {};
       .join("");
     listEl.querySelectorAll(".cmd-item").forEach((btn) => {
       btn.onclick = () => executeCmd(Number(btn.dataset.cmdIdx));
-      btn.onmouseenter = () => {
-        cmdActiveIdx = Number(btn.dataset.cmdIdx);
-        listEl.querySelectorAll(".cmd-item").forEach((b, j) => b.classList.toggle("active", j === cmdActiveIdx));
-      };
     });
   }
 
@@ -355,6 +347,201 @@ window.OpsShield = window.OpsShield || {};
     if (!item) return;
     ns.closeCmdPalette();
     item.run();
+  }
+
+  async function refreshCopilotEngineBadge() {
+    try {
+      const cfg = await ns.api("/api/intelligence/copilot/config");
+      const lbl = document.getElementById("copilotEngineLabel");
+      if (lbl) {
+        lbl.textContent = cfg.enabled
+          ? `内网 LLM 已启用（${cfg.provider} · ${cfg.model}）· 异常自动降级离线图谱`
+          : "纯内网离线引擎 · 可插拔 Ollama / vLLM / OpenAI 兼容接口（当前：规则图谱零模型模式）";
+      }
+      return cfg;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function runCopilotAction(act) {
+    ns.closeCmdPalette();
+    if (act.type === "execute_wave") {
+      ns.selectedWaveId = act.wave_id || "wave_1";
+      ns.runWaveFlow(ns.selectedWaveId, act.mode || "dry_run");
+    } else if (act.type === "open_finding") {
+      ns.selectedFindingId = act.finding_id || null;
+      ns.navigate("patcher");
+    } else if (act.type === "export_sbom") {
+      ns.exportSbomFlow();
+    } else if (act.type === "export_report") {
+      window.location.href = `/api/reports/export?fmt=${encodeURIComponent(act.fmt || "html")}`;
+    } else if (act.type === "navigate_filter") {
+      ns.jumpToScannerFilter(act.filter || "all");
+    } else if (act.type === "open_vulndb") {
+      ns.openVulnDbModal();
+    } else if (act.type === "navigate") {
+      ns.navigate(act.view || "dashboard");
+    }
+  }
+
+  ns.askCopilot = async function (queryText) {
+    const q = String(queryText || "").trim();
+    if (!q) return;
+    const slot = document.getElementById("copilotAnswerSlot");
+    const cfgSlot = document.getElementById("copilotConfigSlot");
+    const inp = document.getElementById("cmdInput");
+    if (inp) inp.value = q;
+    if (cfgSlot) cfgSlot.classList.add("hidden");
+    if (!slot) return;
+    const esc = ns.escapeHtml;
+    slot.classList.remove("hidden");
+    slot.innerHTML = `<div class="copilot-answer-card"><div class="text-xs text-secondary">正在检索本地 VulnDB、KEV 与资产活跃图谱…</div></div>`;
+    try {
+      const res = await ns.api("/api/intelligence/copilot/query", {
+        method: "POST",
+        body: { query: q, use_llm: true },
+      });
+      const modeTag = res.engine_mode === "intranet_llm" ? "内网 LLM 增强" : "确定性图谱";
+      slot.innerHTML = `
+        <div class="copilot-answer-card copilot-anim">
+          <div class="copilot-ans-head">
+            <span class="copilot-ans-title">${esc(res.title)}</span>
+            <span class="copilot-conf-pill">置信度 ${res.confidence}% · ${esc(modeTag)}</span>
+          </div>
+          ${res.llm_note ? `<div class="alert-strip warning" style="margin:0;padding:8px 10px;font-size:11.5px;">${esc(res.llm_note)}</div>` : ""}
+          <p class="copilot-ans-summary">${esc(res.summary)}</p>
+          ${
+            res.markdown
+              ? `<div class="code-block" style="max-height:170px;margin:0;">${esc(res.markdown)}</div>`
+              : ""
+          }
+          ${
+            res.matches && res.matches.length
+              ? `<div class="copilot-match-list">
+                  ${res.matches
+                    .map(
+                      (m) => `<button type="button" class="copilot-match-row copilot-anim" data-copilot-fid="${m.finding_id}">
+                        <div style="min-width:0;">
+                          <div class="mono" style="font-size:12px;font-weight:600;">${esc(m.host_name)} <span class="text-muted">· ${m.arch === "aarch64" ? "ARM64" : "x64"}</span></div>
+                          <div class="mono text-xs text-secondary">${esc(m.cve_id)} · ${esc(m.component)} · 风险分 ${m.risk_score}</div>
+                        </div>
+                        <span class="pill ${m.patch_level === "L4" ? "pill-warning" : "pill-safe"}">${esc(m.plan_label)}</span>
+                      </button>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+          ${
+            res.actions && res.actions.length
+              ? `<div class="copilot-actions">
+                  ${res.actions
+                    .map(
+                      (a, idx) => `<button type="button" class="btn btn-sm ${a.primary ? "btn-primary" : ""}" data-copilot-act="${idx}">${esc(a.label)}</button>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+        </div>
+      `;
+      slot.querySelectorAll("[data-copilot-fid]").forEach((btn) => {
+        btn.onclick = () => {
+          ns.selectedFindingId = Number(btn.dataset.copilotFid);
+          ns.closeCmdPalette();
+          ns.navigate("patcher");
+        };
+      });
+      slot.querySelectorAll("[data-copilot-act]").forEach((btn) => {
+        btn.onclick = () => runCopilotAction(res.actions[Number(btn.dataset.copilotAct)]);
+      });
+      if (ns.enhanceCodeBlocks) ns.enhanceCodeBlocks(slot);
+      if (ns.motion && typeof ns.motion.animateCopilotAnswer === "function") {
+        ns.motion.animateCopilotAnswer(slot);
+      }
+    } catch (e) {
+      slot.innerHTML = `<div class="alert-strip danger" style="margin:0;">${esc(e.message)}</div>`;
+    }
+  };
+
+  async function toggleLlmConfigPanel() {
+    const slot = document.getElementById("copilotConfigSlot");
+    if (!slot) return;
+    if (!slot.classList.contains("hidden")) {
+      slot.classList.add("hidden");
+      return;
+    }
+    const cfg = (await refreshCopilotEngineBadge()) || {
+      enabled: false,
+      provider: "ollama",
+      endpoint_url: "http://127.0.0.1:11434/api/chat",
+      model: "qwen2.5:7b",
+      timeout_sec: 6,
+      api_key: "",
+    };
+    const esc = ns.escapeHtml;
+    slot.classList.remove("hidden");
+    slot.innerHTML = `
+      <div class="copilot-config-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:12.5px;">可插拔内网 LLM 配置（可选 · 默认关闭走离线规则图谱）</strong>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="llmEnabled" ${cfg.enabled ? "checked" : ""} /> 启用内网模型增强
+          </label>
+        </div>
+        <div class="copilot-config-grid">
+          <div>
+            <label class="form-label">协议类型</label>
+            <select class="select" id="llmProvider">
+              <option value="ollama" ${cfg.provider === "ollama" ? "selected" : ""}>Ollama (/api/chat)</option>
+              <option value="openai_compatible" ${cfg.provider === "openai_compatible" ? "selected" : ""}>OpenAI 兼容 (vLLM / OneAPI)</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label">模型名称</label>
+            <input class="input mono" id="llmModel" value="${esc(cfg.model)}" />
+          </div>
+          <div style="grid-column:1 / -1;">
+            <label class="form-label">内网接口地址</label>
+            <input class="input mono" id="llmEndpoint" value="${esc(cfg.endpoint_url)}" />
+          </div>
+          <div>
+            <label class="form-label">API Key（可选，留空保留）</label>
+            <input class="input mono" type="password" id="llmKey" value="${esc(cfg.api_key || "")}" placeholder="无鉴权可留空" />
+          </div>
+          <div>
+            <label class="form-label">超时降级秒数</label>
+            <input class="input mono" type="number" min="2" max="30" id="llmTimeout" value="${cfg.timeout_sec || 6}" />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="btn btn-xs" id="btnCancelLlmCfg">收起</button>
+          <button type="button" class="btn btn-xs btn-primary" id="btnSaveLlmCfg">保存配置</button>
+        </div>
+      </div>
+    `;
+    document.getElementById("btnCancelLlmCfg").onclick = () => slot.classList.add("hidden");
+    document.getElementById("btnSaveLlmCfg").onclick = async () => {
+      try {
+        await ns.api("/api/intelligence/copilot/config", {
+          method: "PUT",
+          body: {
+            enabled: document.getElementById("llmEnabled").checked,
+            provider: document.getElementById("llmProvider").value,
+            model: document.getElementById("llmModel").value,
+            endpoint_url: document.getElementById("llmEndpoint").value,
+            api_key: document.getElementById("llmKey").value,
+            timeout_sec: Number(document.getElementById("llmTimeout").value || 6),
+          },
+        });
+        ns.toast("内网 AI 副驾配置已保存（密钥已脱敏留存）", "success");
+        await refreshCopilotEngineBadge();
+        slot.classList.add("hidden");
+      } catch (e) {
+        ns.toast(e.message, "error");
+      }
+    };
   }
 
   ns.openCmdPalette = function () {
@@ -367,6 +554,7 @@ window.OpsShield = window.OpsShield || {};
     input.value = "";
     backdrop.classList.remove("hidden");
     renderCmdList();
+    refreshCopilotEngineBadge();
     requestAnimationFrame(() => input.focus());
   };
 
@@ -380,29 +568,23 @@ window.OpsShield = window.OpsShield || {};
     }
   };
 
-  function setupSpotlight() {
-    if (ns.motion && typeof ns.motion.initSpotlightBorders === "function") {
-      ns.motion.initSpotlightBorders();
-    }
-  }
-
   function init() {
-    // Restore saved theme (default: Obsidian Carbon Dark flagship)
     const savedTheme = localStorage.getItem(THEME_KEY) || "dark";
     applyTheme(savedTheme);
-    setupSpotlight();
     if (ns.motion) {
+      ns.motion.initSpotlightBorders();
       ns.motion.initAmbientCanvas(document.getElementById("ambientCanvas"));
-      ns.motion.attachSlidingIndicator(document.querySelector(".mode-switcher"), ".mode-btn", ".mode-btn.active", { orientation: "horizontal" });
-      ns.motion.attachSlidingIndicator(document.querySelector(".nav-list"), ".nav-item", ".nav-item.active", { orientation: "vertical" });
     }
 
     document.getElementById("btnThemeToggle").onclick = toggleTheme;
     document.getElementById("brandHome").onclick = () => ns.navigate("dashboard");
 
+    document.querySelectorAll(".v2-rail-item").forEach((btn) => {
+      btn.onclick = () => ns.navigate(btn.dataset.view);
+    });
+
     const cmdBtn = document.getElementById("btnCmdPalette");
     if (cmdBtn) cmdBtn.onclick = () => ns.openCmdPalette();
-
     const cmdBackdrop = document.getElementById("cmdBackdrop");
     if (cmdBackdrop) {
       cmdBackdrop.onclick = (ev) => {
@@ -410,7 +592,11 @@ window.OpsShield = window.OpsShield || {};
       };
     }
 
+    const askBtn = document.getElementById("btnCopilotAsk");
     const cmdInput = document.getElementById("cmdInput");
+    if (askBtn && cmdInput) {
+      askBtn.onclick = () => ns.askCopilot(cmdInput.value);
+    }
     if (cmdInput) {
       cmdInput.addEventListener("input", () => {
         const q = cmdInput.value.trim().toLowerCase();
@@ -421,36 +607,33 @@ window.OpsShield = window.OpsShield || {};
         renderCmdList();
       });
       cmdInput.addEventListener("keydown", (ev) => {
-        if (ev.key === "ArrowDown") {
+        if (ev.key === "ArrowDown" && cmdFiltered.length) {
           ev.preventDefault();
-          if (cmdFiltered.length) cmdActiveIdx = (cmdActiveIdx + 1) % cmdFiltered.length;
+          cmdActiveIdx = (cmdActiveIdx + 1) % Math.min(6, cmdFiltered.length);
           renderCmdList();
-        } else if (ev.key === "ArrowUp") {
+        } else if (ev.key === "ArrowUp" && cmdFiltered.length) {
           ev.preventDefault();
-          if (cmdFiltered.length) cmdActiveIdx = (cmdActiveIdx - 1 + cmdFiltered.length) % cmdFiltered.length;
+          const len = Math.min(6, cmdFiltered.length);
+          cmdActiveIdx = (cmdActiveIdx - 1 + len) % len;
           renderCmdList();
         } else if (ev.key === "Enter") {
           ev.preventDefault();
-          executeCmd(cmdActiveIdx);
+          const raw = cmdInput.value.trim();
+          const looksNatural = raw.length >= 6 || /[？?]|哪些|怎么|为什么|解释|生成|报告|周报|cve-/i.test(raw);
+          if (raw && (looksNatural || cmdFiltered.length === 0)) {
+            ns.askCopilot(raw);
+          } else if (cmdFiltered.length > 0) {
+            executeCmd(cmdActiveIdx);
+          }
         }
       });
     }
 
-    document.querySelectorAll(".nav-item").forEach((btn) => {
-      btn.onclick = () => ns.navigate(btn.dataset.view);
+    document.querySelectorAll("[data-prompt]").forEach((btn) => {
+      btn.onclick = () => ns.askCopilot(btn.dataset.prompt);
     });
-
-    document.querySelectorAll(".mode-btn").forEach((btn) => {
-      btn.onclick = () => {
-        const m = btn.dataset.mode;
-        ns.setWorkMode(m);
-        if (m === "online" && currentView !== "workshop") {
-          ns.navigate("workshop");
-        } else if (m === "intranet" && currentView === "workshop") {
-          ns.navigate("dashboard");
-        }
-      };
-    });
+    const cfgBtn = document.getElementById("btnToggleLlmConfig");
+    if (cfgBtn) cfgBtn.onclick = () => toggleLlmConfigPanel();
 
     document.getElementById("btnQuickScan").onclick = async () => {
       const btn = document.getElementById("btnQuickScan");
@@ -497,7 +680,6 @@ window.OpsShield = window.OpsShield || {};
       }
     });
 
-    ns.setWorkMode("intranet");
     ns.refreshIntelStatus();
     ns.navigate("dashboard");
   }

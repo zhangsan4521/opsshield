@@ -319,6 +319,7 @@ window.OpsShield = window.OpsShield || {};
     `;
 
     el.innerHTML = `
+      ${ns.renderDiscoverSubnav ? ns.renderDiscoverSubnav("workshop") : ""}
       <div class="view-header" data-stagger="0">
         <div class="view-header-copy">
           <h1 class="view-title">联网备包与漏洞情报工坊</h1>
@@ -634,13 +635,36 @@ window.OpsShield = window.OpsShield || {};
     ns.navigate("patcher");
   };
 
+  ns.selectedWaveId = ns.selectedWaveId || null;
+  ns.selectedFindingId = ns.selectedFindingId || null;
+
+  ns.runWaveFlow = async function (waveId, mode = "dry_run") {
+    try {
+      const res = await ns.api(`/api/intelligence/waves/${encodeURIComponent(waveId)}/execute`, {
+        method: "POST",
+        body: { mode },
+      });
+      ns.renderPipelineModal(res);
+    } catch (e) {
+      ns.toast(e.message, "error");
+    }
+  };
+
   ns.renderPatcher = async function () {
     const el = document.getElementById("viewContainer");
-    const [{ bundles }, { findings: allFindings }, { jobs }] = await Promise.all([
+    const [{ bundles }, { findings: allFindings }, { jobs }, wavesRes] = await Promise.all([
       ns.api("/api/bundles"),
       ns.api("/api/findings"),
       ns.api("/api/patch/jobs"),
+      ns.api("/api/intelligence/waves").catch(() => ({ waves: [] })),
     ]);
+    const waves = wavesRes.waves || [];
+    const riskById = {};
+    waves.forEach((w) => {
+      (w.findings || []).forEach((wf) => {
+        riskById[wf.id] = { score: wf.risk_score, wave_id: w.id, wave_code: w.code };
+      });
+    });
 
     allFindings.forEach((f) => {
       ns.findingsById[f.id] = f;
@@ -650,6 +674,24 @@ window.OpsShield = window.OpsShield || {};
     const remediatedFindings = allFindings.filter((f) => f.status === "patched" || f.status === "pending_reboot");
     const verifiedPassedCnt = remediatedFindings.filter((f) => f.verify_status === "passed").length;
 
+    // Pick prioritized queue for Split Tactical Workbench (Figma Screen 03)
+    const activeWave = ns.selectedWaveId ? waves.find((w) => w.id === ns.selectedWaveId) : null;
+    const waveQueue =
+      activeWave && activeWave.findings && activeWave.findings.length
+        ? activeWave.findings
+        : [...findings, ...remediatedFindings];
+    const tacticalQueue = waveQueue.slice(0, 12);
+    if (!ns.selectedFindingId || !tacticalQueue.some((x) => x.id === ns.selectedFindingId)) {
+      ns.selectedFindingId = tacticalQueue[0] ? tacticalQueue[0].id : null;
+    }
+    const activeFinding = allFindings.find((x) => x.id === ns.selectedFindingId) || tacticalQueue[0] || null;
+    let activeBlast = null;
+    if (activeFinding) {
+      try {
+        activeBlast = await ns.api(`/api/intelligence/blast-radius/${activeFinding.id}`);
+      } catch (_) {}
+    }
+
     const levelCnt = { L1: 0, L2: 0, L3: 0, L4: 0 };
     findings.forEach((f) => {
       if (levelCnt[f.patch_level] !== undefined) levelCnt[f.patch_level]++;
@@ -657,6 +699,111 @@ window.OpsShield = window.OpsShield || {};
 
     const preIds = ns.preselectedFindingIds;
     ns.preselectedFindingIds = null;
+
+    const buildWorkbenchHtml = (f, blast) => {
+      if (!f) {
+        return `<div class="empty-state">当前暂无待分析漏洞项，所有资产已达成洁净基线。</div>`;
+      }
+      const isDone = f.status === "patched" || f.status === "pending_reboot";
+      const isL4 = f.patch_level === "L4";
+      const chain = (blast && blast.chain) || [];
+      const vr = f.verify_result || {};
+      const checks = Array.isArray(vr.checks) ? vr.checks : [];
+      const fallbackChecks = [
+        { name: "软件包版本验证", status: isDone ? "PENDING" : "WAIT", detail: `${f.current_version} → ${f.target_version}` },
+        { name: "运行态二进制验证", status: isDone ? "PENDING" : "WAIT", detail: "检查活跃 PID 与旧库映射" },
+        { name: "服务健康与端口探针", status: isDone ? "PENDING" : "WAIT", detail: "TCP/HTTP 协议与 systemd 状态" },
+        { name: "零重启合规确认", status: "PASS", detail: "代码级硬锁禁止自动重启" },
+      ];
+      const shownChecks = checks.length ? checks.slice(0, 4) : fallbackChecks;
+      const pipeSteps = ["SHA256 验签", "创建快照", "原子热替换", "平滑 Reload", "探针自动复验", "审计归档"];
+      return `
+        <div class="wb-section-head" style="margin-bottom:2px;">
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="mono" style="font-size:18px;font-weight:700;">${esc(f.cve_id)}</span>
+              ${ns.kevBadge(f.kev_exploited)}
+              ${ns.severityBadge(f.severity)}
+              ${ns.levelBadge(f.patch_level)}
+              ${ns.verifyBadge(f.verify_status)}
+            </div>
+            <div class="mono text-xs text-secondary" style="margin-top:4px;">
+              ${esc(f.host_name)} (${esc(f.arch)}) · ${esc(f.component)} ${esc(f.current_version)} → ${esc(f.target_version)}
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${
+              !isDone
+                ? `<button type="button" class="btn btn-xs" onclick="OpsShield.runPatchFlow([${f.id}], 'dry_run', null, false)">干跑预演</button>
+                   <button type="button" class="btn btn-xs btn-primary" onclick="OpsShield.runPatchFlow([${f.id}], '${isL4 ? "dry_run" : "canary"}', null, false)">${isL4 ? "预演预装" : "灰度执行"}</button>`
+                : `<button type="button" class="btn btn-xs btn-primary" onclick="OpsShield.openVerifyModal(${f.id}, () => OpsShield.renderPatcher())">打开完整验证与签核</button>`
+            }
+          </div>
+        </div>
+
+        <div class="wb-section">
+          <div class="wb-section-head">
+            <span>01 / 冲击半径预演链（Blast-Radius Simulator）</span>
+            ${blast ? `<span class="mono text-xs text-secondary">快照预估 ${esc(blast.snapshot_size_est)} · 回滚 ${esc(blast.rollback_eta)} · 动态风险分 ${blast.risk_score}</span>` : ""}
+          </div>
+          <div class="br-chain">
+            ${chain
+              .map(
+                (n, idx) => `
+              <div class="br-node tone-${esc(n.tone || "neutral")}">
+                <span class="br-node-label">${esc(n.label)}</span>
+                <span class="br-node-val" title="${esc(n.value)}">${esc(n.value)}</span>
+                <span class="br-node-sub">${esc(n.sub)}</span>
+              </div>
+              ${idx < chain.length - 1 ? `<div class="br-arrow" aria-hidden="true">→</div>` : ""}`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="wb-section">
+          <div class="wb-section-head">
+            <span>02 / 六步零中断热修流水线</span>
+            <span class="mono text-xs ${isDone ? "" : "text-muted"}" style="${isDone ? "color:var(--emerald);" : ""}">${isDone ? (f.status === "pending_reboot" ? "已预装 · 待维护窗重启" : "全部通过") : "待执行 · 支持一键 Dry-Run"}</span>
+          </div>
+          <div class="pipe-strip">
+            ${pipeSteps
+              .map((st, idx) => {
+                const cls = isDone ? (f.status === "pending_reboot" && idx >= 4 ? "pending" : "done") : "";
+                return `<div class="pipe-chip ${cls}">${cls === "done" ? "✓ " : ""}${esc(st)}</div>`;
+              })
+              .join("")}
+          </div>
+        </div>
+
+        <div class="wb-section">
+          <div class="wb-section-head">
+            <span>03 / 逐项手动验证证据（4 项独立探针）</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-xs" id="btnWbAutoProbe" data-fid="${f.id}">一键运行自动探针</button>
+              <button type="button" class="btn btn-xs btn-primary" onclick="OpsShield.openVerifyModal(${f.id}, () => OpsShield.renderPatcher())">人工签核</button>
+            </div>
+          </div>
+          <div class="wb-probe-grid">
+            ${shownChecks
+              .map((ck) => {
+                const rawSt = String(ck.status || "PENDING").toUpperCase();
+                const isPass = rawSt === "PASS" || rawSt === "PASSED";
+                const isFail = rawSt === "FAIL" || rawSt === "FAILED";
+                const cls = isPass ? "pass" : isFail ? "fail" : rawSt === "WARN" ? "warn" : "";
+                return `<div class="wb-probe-card ${cls}">
+                  <div class="wb-probe-head">
+                    <span>${esc(ck.name || ck.title || "验证项")}</span>
+                    <span class="pill ${isPass ? "pill-safe" : isFail ? "pill-critical" : "pill-neutral"} mono">${esc(rawSt)}</span>
+                  </div>
+                  <div class="wb-probe-ev">${esc(ck.detail || ck.evidence || ck.command || "")}</div>
+                </div>`;
+              })
+              .join("")}
+          </div>
+        </div>
+      `;
+    };
 
     const aio = ns.latestAllInOneResult && ns.latestAllInOneResult.three_step_summary ? ns.latestAllInOneResult.three_step_summary : null;
     const allInOneBannerHtml = aio
@@ -700,6 +847,50 @@ window.OpsShield = window.OpsShield || {};
       </div>
 
       ${allInOneBannerHtml}
+
+      <!-- V2.0 Split Tactical Workbench (Figma Screen 03: Blast-Radius + 6-Step + 4 Probes) -->
+      <section class="tactical-split" data-stagger="1" aria-label="热修与逐项验证战术工作台">
+        <div class="tactical-queue">
+          <div class="tactical-queue-title">
+            <span>${activeWave ? esc(activeWave.code) : "智能优先修复队列"}（${tacticalQueue.length} 项）</span>
+            ${activeWave ? `<button type="button" class="btn btn-xs btn-ghost" id="btnClearWaveFilter">全部</button>` : ""}
+          </div>
+          <div class="tactical-queue-list">
+            ${
+              tacticalQueue.length
+                ? tacticalQueue
+                    .map((qf) => {
+                      const rk = riskById[qf.id];
+                      const active = activeFinding && qf.id === activeFinding.id;
+                      return `<button type="button" class="tq-item ${active ? "active" : ""}" data-select-finding="${qf.id}">
+                        <div class="tq-row">
+                          <span class="tq-cve">${esc(qf.cve_id)}</span>
+                          ${qf.status === "open" ? ns.levelBadge(qf.patch_level) : ns.verifyBadge(qf.verify_status)}
+                        </div>
+                        <div class="tq-sub">${esc(qf.component)} · ${esc(qf.host_name)}</div>
+                        <div class="tq-row text-xs text-muted">
+                          <span>${qf.arch === "aarch64" ? "ARM64" : "x64"} · ${esc(qf.patch_level)}</span>
+                          <span class="mono">${rk ? `风险分 ${rk.score}` : esc(qf.status)}</span>
+                        </div>
+                      </button>`;
+                    })
+                    .join("")
+                : `<div class="empty-state" style="padding:18px;">暂无排队项</div>`
+            }
+          </div>
+          <div class="wb-section" style="margin-top:auto;">
+            <div class="text-xs text-muted">手动验真进度（逐项留痕）</div>
+            <div class="mono" style="font-size:18px;font-weight:700;color:var(--emerald);margin:4px 0 6px;">${verifiedPassedCnt} / ${remediatedFindings.length} 项已通过</div>
+            <div class="telemetry-bar" style="height:5px;">
+              <span class="telemetry-seg seg-safe" style="width:${remediatedFindings.length ? Math.round((verifiedPassedCnt / remediatedFindings.length) * 100) : 0}%"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="tactical-wb" id="tacticalWorkbench">
+          ${buildWorkbenchHtml(activeFinding, activeBlast)}
+        </div>
+      </section>
 
       <!-- L1-L4 Tiered Strategy Lanes -->
       <section class="lane-grid" data-stagger="1">
@@ -1040,82 +1231,100 @@ window.OpsShield = window.OpsShield || {};
     };
 
     document.getElementById("btnDryRun").onclick = () => ns.runPatchFlow(getSelectedIds(), "dry_run", getBundleId(), false);
+    document.getElementById("btnSimProbeFail").onclick = () => ns.runPatchFlow(getSelectedIds().slice(0, 2), "batch", getBundleId(), true);
     document.getElementById("btnRunCanary").onclick = () => ns.runPatchFlow(getSelectedIds(), "canary", getBundleId(), false);
     document.getElementById("btnRunBatch").onclick = () => ns.runPatchFlow(getSelectedIds(), "batch", getBundleId(), false);
-    document.getElementById("btnSimProbeFail").onclick = () => ns.runPatchFlow(getSelectedIds().slice(0, 2), "batch", getBundleId(), true);
+
+    // Bind V2.0 Split Tactical Workbench selectors & inline auto-probe
+    const clrWave = document.getElementById("btnClearWaveFilter");
+    if (clrWave) {
+      clrWave.onclick = () => {
+        ns.selectedWaveId = null;
+        ns.renderPatcher();
+      };
+    }
+    el.querySelectorAll("[data-select-finding]").forEach((btn) => {
+      btn.onclick = () => {
+        ns.selectedFindingId = Number(btn.dataset.selectFinding);
+        const runSwitch = () => ns.renderPatcher();
+        if (ns.motion && typeof ns.motion.flipTransition === "function") {
+          ns.motion.flipTransition(".tactical-wb", runSwitch, { duration: 0.36 });
+        } else {
+          runSwitch();
+        }
+      };
+    });
+    const wbAuto = document.getElementById("btnWbAutoProbe");
+    if (wbAuto) {
+      wbAuto.onclick = async () => {
+        const fid = Number(wbAuto.dataset.fid);
+        wbAuto.disabled = true;
+        wbAuto.textContent = "探针执行中...";
+        try {
+          await ns.api(`/api/findings/${fid}/verify`, {
+            method: "POST",
+            body: { mode: "auto_probe", verified_by: "opsadmin" },
+          });
+          ns.toast("4 项独立探针自动复验已完成", "success");
+          ns.renderPatcher();
+        } catch (e) {
+          ns.toast(e.message, "error");
+          wbAuto.disabled = false;
+          wbAuto.textContent = "一键运行自动探针";
+        }
+      };
+    }
   };
 
-  ns.runPatchFlow = async function (findingIds, mode, bundleId, simulateProbeFailure) {
-    if (!findingIds.length) return ns.toast("请至少勾选一项待修复漏洞", "warning");
-    try {
-      const res = await ns.api("/api/patch/plan", {
-        method: "POST",
-        body: {
-          finding_ids: findingIds,
-          mode,
-          bundle_id: bundleId,
-          simulate_probe_failure: simulateProbeFailure,
-        },
-      });
+  ns.renderPipelineModal = function (res) {
+      const modeTitleMap = {
+        dry_run: "Dry-Run 干跑预演与脚本审查",
+        canary: "单机灰度热修复执行流水线",
+        batch: "批量平滑热修复执行流水线",
+      };
+      const title = res.auto_rolled_back
+        ? "探针异常触发秒级自动回滚保护"
+        : modeTitleMap[res.mode] || "执行流水线";
 
-      if (mode === "dry_run") {
-        const scriptsHtml = res.generated_scripts
-          .map(
-            (s) => `
-          <div style="margin-bottom:16px;border:1px solid var(--border);border-radius:10px;padding:12px 14px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-              <div>
-                <strong>${esc(s.host_name)}</strong> · <span class="mono">${esc(s.component)} (${esc(s.current_version)} → ${esc(s.target_version)})</span>
-              </div>
-              <div style="display:flex;gap:6px;">
-                ${ns.levelBadge(s.patch_level)}
-                <span class="pill pill-safe">无重启硬锁通过</span>
-              </div>
+      if (res.mode === "dry_run") {
+        const body = `
+          <div class="alert-strip info">
+            <div>
+              <strong>零风险预演通过</strong>：共生成 <strong>${res.generated_scripts.length}</strong> 份跨平台修复脚本，
+              已通过代码级安全硬锁校验（<strong>0 条自动重启指令</strong>）。
             </div>
-            <div class="text-xs text-muted">执行命令脚本：</div>
-            <div class="code-block">${esc(s.exec_script)}</div>
-            <div class="text-xs text-muted">预生成回滚脚本：</div>
-            <div class="code-block">${esc(s.rollback_script)}</div>
-          </div>`
-          )
-          .join("");
-
-        ns.openModal(
-          `Dry-Run 干跑命令预览 (${res.total_items} 项)`,
-          "只读预演，未对目标主机做任何变更 · 已通过代码级零自动重启安全校验",
-          scriptsHtml,
-          `<button class="btn" onclick="OpsShield.closeModal()">关闭</button>
-           <button class="btn btn-emerald" id="btnProceedCanaryFromDry">确认无误，单机灰度执行</button>`
-        );
-        document.getElementById("btnProceedCanaryFromDry").onclick = () => {
-          ns.closeModal();
-          ns.runPatchFlow(findingIds, "canary", bundleId, false);
-        };
+          </div>
+          ${res.generated_scripts
+            .map(
+              (sc) => `
+            <div style="margin-bottom:14px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+                <span class="fw-600">${esc(sc.host_name)} · ${esc(sc.component)} (${esc(sc.cve_id)})</span>
+                <span>${ns.archTag(sc.arch)} ${ns.levelBadge(sc.patch_level)}</span>
+              </div>
+              <div class="text-xs text-muted" style="margin-bottom:4px;">升级路径：<span class="mono">${esc(sc.current_version)} → ${esc(sc.target_version)}</span> · ${esc(sc.strategy)}</div>
+              <div class="code-block">${esc(sc.exec_script)}</div>
+            </div>`
+            )
+            .join("")}
+        `;
+        ns.openModal(title, `覆盖 ${res.target_hosts} 台主机 / ${res.total_items} 项 · 尚未修改任何目标主机`, body);
         return;
       }
-
-      // Animated 6-step pipeline modal for Canary / Batch / Probe Failure Auto-Rollback
-      const title = simulateProbeFailure
-        ? "6 步流水线演练 · 探针异常自动回滚保护"
-        : mode === "canary"
-        ? "单机灰度热修复 · 6 步流水线"
-        : "批量平滑热修复 · 6 步流水线";
 
       const renderStepsHtml = (revealedCount) => `
         <div class="pipeline-list">
           ${res.steps
             .map((st, idx) => {
-              const cls = idx < revealedCount ? st.status : idx === revealedCount ? "running" : "";
+              const cls = idx > revealedCount ? "pending" : st.status === "failed" ? "failed" : st.status === "rolled_back" ? "rolled_back" : "success";
               const badge =
-                idx < revealedCount
-                  ? st.status === "success"
-                    ? `<span class="pill pill-safe">完成 · ${st.duration_ms}ms</span>`
-                    : st.status === "failed"
-                    ? `<span class="pill pill-critical">异常拦截</span>`
-                    : `<span class="pill pill-warning">已自动回滚</span>`
-                  : idx === revealedCount
-                  ? `<span class="pill pill-blue">执行中...</span>`
-                  : `<span class="pill pill-neutral">等待中</span>`;
+                idx > revealedCount
+                  ? `<span class="pill pill-neutral">等待中</span>`
+                  : st.status === "failed"
+                    ? `<span class="pill pill-critical">异常</span>`
+                    : st.status === "rolled_back"
+                      ? `<span class="pill pill-warning">已自动回滚</span>`
+                      : `<span class="pill pill-safe">PASS · ${st.duration_ms}ms</span>`;
               return `
               <div class="pipeline-step ${cls} ${idx <= revealedCount ? "pipeline-step-enter" : ""}">
                 <div class="pipeline-index">${st.step}</div>
@@ -1161,6 +1370,21 @@ window.OpsShield = window.OpsShield || {};
           ns.refreshBadgesOnly();
         }
       }, 260);
+  };
+
+  ns.runPatchFlow = async function (findingIds, mode, bundleId, simulateProbeFailure) {
+    if (!findingIds.length) return ns.toast("请至少勾选一项待修复漏洞", "warning");
+    try {
+      const res = await ns.api("/api/patch/plan", {
+        method: "POST",
+        body: {
+          finding_ids: findingIds,
+          mode,
+          bundle_id: bundleId,
+          simulate_probe_failure: simulateProbeFailure,
+        },
+      });
+      ns.renderPipelineModal(res);
     } catch (e) {
       ns.toast(e.message, "error");
     }
