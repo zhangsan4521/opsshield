@@ -13,6 +13,7 @@ window.OpsShield = window.OpsShield || {};
     workshop: () => ns.renderWorkshop(),
     patcher: () => ns.renderPatcher(),
     rollback: () => ns.renderRollback(),
+    guide: () => ns.renderGuide(),
   };
 
   const VIEW_SPACE = {
@@ -22,6 +23,7 @@ window.OpsShield = window.OpsShield || {};
     workshop: "discover",
     patcher: "remediate",
     rollback: "timeline",
+    guide: "guide",
   };
 
   const VIEW_SUBTITLE = {
@@ -31,6 +33,7 @@ window.OpsShield = window.OpsShield || {};
     workshop: "发现中心 · 外网备包与情报工坊",
     patcher: "热修与验证 · 冲击半径与逐项验真",
     rollback: "时光回滚 · 快照与合规审计时间轴",
+    guide: "使用说明 · 操作手册与 SSH 排障指南",
   };
 
   /* -------------------------------------------------------------------------
@@ -308,6 +311,7 @@ window.OpsShield = window.OpsShield || {};
     { id: "nav-workshop", cat: "空间", title: "发现中心 · 外网备包工坊", desc: "同步 OSV.dev + CISA KEV、构建二合一离线总包", keywords: "workshop online bundle 备包 外网 情报 二合一", run: () => ns.navigate("workshop") },
     { id: "nav-patcher", cat: "空间", title: "热修与逐项验证工作台", desc: "Blast-Radius 冲击半径预演、6 步流水线与 4 项探针验真", keywords: "patcher hotfix verify 热修 修复 验证", run: () => ns.navigate("patcher") },
     { id: "nav-rollback", cat: "空间", title: "时光回滚与合规审计", desc: "快照回滚与 HTML / MD / JSON 验收报告导出", keywords: "rollback audit report 回滚 快照 审计 报告", run: () => ns.navigate("rollback") },
+    { id: "nav-guide", cat: "帮助", title: "使用说明与 SSH 排障指南", desc: "5 分钟上手、离线双方案、麒麟/QEMU SSH 排障与快捷键", keywords: "guide help docs manual ssh qemu 使用 说明 帮助 指南 排障 教程", run: () => ns.navigate("guide") },
     { id: "act-scan", cat: "执行", title: "立即执行全量只读扫描", desc: "无 Agent 只读采集所有纳管主机的软件底账", keywords: "scan run 扫描 全量", run: () => document.getElementById("btnQuickScan")?.click() },
     { id: "act-intel", cat: "情报", title: "打开漏洞知识库同步中心", desc: "查看 SHA256、KEV 计数并导入/导出离线漏洞库", keywords: "intel osv kev vulndb 漏洞库 同步", run: () => ns.openVulnDbModal() },
     { id: "act-theme", cat: "外观", title: "切换深色曜石钛 / 浅色陶瓷主题", desc: "平滑圆形转场切换双模设计系统", keywords: "theme dark light 主题 暗黑 浅色", run: () => toggleTheme() },
@@ -641,7 +645,11 @@ window.OpsShield = window.OpsShield || {};
       if (ns.motion) ns.motion.setScanningState(true);
       try {
         const res = await ns.api("/api/scan", { method: "POST", body: {} });
-        ns.toast(`全量只读扫描完成：待修 ${res.open_vulns} 项 · Backport 免升 ${res.backport_safe} 项 · 内存旧库 ${res.stale_memory_so} 项`, "success");
+        if (res.warnings && res.warnings.length) {
+          ns.toast(`扫描完成（${res.warnings.length} 台主机连接异常）：${res.warnings[0]}`, "warning");
+        } else {
+          ns.toast(`全量只读扫描完成：待修 ${res.open_vulns} 项 · Backport 免升 ${res.backport_safe} 项 · 内存旧库 ${res.stale_memory_so} 项`, "success");
+        }
         await ns.refreshIntelStatus();
         await ns.navigate(currentView);
       } catch (e) {

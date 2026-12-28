@@ -507,8 +507,15 @@ window.OpsShield = window.OpsShield || {};
           <input class="input mono" name="username" value="${esc(v("username", "opsadmin"))}" />
         </div>
         <div class="form-field">
-          <label class="form-label">密码 / 私钥（落库隔离，界面与导出全脱敏）</label>
-          <input class="input" type="password" name="credential_secret" placeholder="${existing ? "留空保持原凭证不变" : "输入密码或私钥路径"}" />
+          <label class="form-label">认证方式</label>
+          <select class="select" name="auth_type">
+            <option value="password" ${v("auth_type", "password") === "password" ? "selected" : ""}>密码认证 (password)</option>
+            <option value="key" ${v("auth_type") === "key" ? "selected" : ""}>私钥认证 (key · RSA/Ed25519/ECDSA)</option>
+          </select>
+        </div>
+        <div class="form-field full">
+          <label class="form-label">密码 / 私钥路径或 PEM 内容（落库隔离，界面与导出全脱敏）</label>
+          <input class="input" type="password" name="credential_secret" placeholder="${existing ? "留空保持原凭证不变" : "输入密码、私钥文件路径或粘贴 PEM 内容"}" />
         </div>
         <div class="form-field full">
           <label class="form-label">备注说明</label>
@@ -556,7 +563,26 @@ window.OpsShield = window.OpsShield || {};
   ns.testHost = async function (hostId) {
     try {
       const res = await ns.api(`/api/hosts/${hostId}/test`, { method: "POST" });
-      ns.toast(res.message, res.ok ? "success" : "warning");
+      if (res.ok) {
+        ns.toast(res.message, "success");
+      } else {
+        ns.toast("主机连接探测未通过，请查看诊断提示", "warning");
+        ns.openModal(
+          "主机连接诊断",
+          `协议：${String(res.protocol || "ssh").toUpperCase()} · 只读探测未通过`,
+          `<div class="alert-strip danger" style="margin-bottom:14px;">
+             <div><strong>诊断结论：</strong><br/>${esc(res.message)}</div>
+           </div>
+           <div class="text-xs text-secondary" style="line-height:1.7;">
+             快速排查命令（在目标虚拟机/服务器终端执行）：
+           </div>
+           <div class="code-block">sudo systemctl status ssh || sudo systemctl status sshd
+sudo ss -tlnp | grep :22
+ip -4 a</div>`,
+          `<button class="btn" onclick="OpsShield.closeModal()">关闭</button>
+           <button class="btn btn-primary" onclick="OpsShield.closeModal(); OpsShield.openGuideSection('ssh');">打开 SSH 排障指南</button>`
+        );
+      }
     } catch (e) {
       ns.toast(e.message, "error");
     }
@@ -565,7 +591,11 @@ window.OpsShield = window.OpsShield || {};
   ns.scanSingleHost = async function (hostId) {
     try {
       const res = await ns.api("/api/scan", { method: "POST", body: { host_ids: [hostId] } });
-      ns.toast(`单机扫描完成：发现 ${res.open_vulns} 项待修，${res.backport_safe} 项 Backport 免升`, "success");
+      if (res.warnings && res.warnings.length) {
+        ns.toast(`单机扫描连接异常：${res.warnings[0]}`, "warning");
+      } else {
+        ns.toast(`单机扫描完成：发现 ${res.open_vulns} 项待修，${res.backport_safe} 项 Backport 免升`, "success");
+      }
       ns.renderAssets();
     } catch (e) {
       ns.toast(e.message, "error");
@@ -1021,6 +1051,249 @@ window.OpsShield = window.OpsShield || {};
       };
     } catch (e) {
       ns.toast(e.message, "error");
+    }
+  };
+
+  /* =========================================================================
+   * VIEW 7: V2.0 User Guide & SSH Troubleshooting Manual
+   * ========================================================================= */
+  ns.pendingGuideSection = null;
+  ns.openGuideSection = function (sectionId) {
+    ns.pendingGuideSection = sectionId;
+    ns.navigate("guide");
+  };
+
+  ns.renderGuide = async function () {
+    const el = document.getElementById("viewContainer");
+    const targetSec = ns.pendingGuideSection;
+    ns.pendingGuideSection = null;
+
+    el.innerHTML = `
+      <section class="guide-hero" data-stagger="0">
+        <div class="guide-hero-copy">
+          <div class="guide-eyebrow mono">OPSSHIELD V2.0 · 离线内置使用手册</div>
+          <h1 class="view-title" style="font-size:28px;margin-top:6px;">使用说明与排障指南</h1>
+          <p class="view-desc" style="max-width:740px;">
+            从纳管多架构资产、跨网离线双方案摆渡、SSH / 虚拟机排障，到 L1–L4 零重启热修与逐项手动验证的全流程指引。
+            本页所有文档与命令均 100% 离线内置，无任何外网依赖。
+          </p>
+        </div>
+        <div class="guide-pills" role="navigation" aria-label="指南章节跳转">
+          <button type="button" class="guide-pill active" data-guide-jump="guide-start">① 快速上手</button>
+          <button type="button" class="guide-pill" data-guide-jump="guide-plans">② 离线双方案</button>
+          <button type="button" class="guide-pill" data-guide-jump="guide-ssh">③ SSH 与虚拟机排障</button>
+          <button type="button" class="guide-pill" data-guide-jump="guide-levels">④ 热修分级与验真</button>
+          <button type="button" class="guide-pill" data-guide-jump="guide-copilot">⑤ AI 副驾与快捷键</button>
+        </div>
+      </section>
+
+      <!-- Section 1: 4-Step Quick Start -->
+      <section class="guide-section" id="guide-start" data-stagger="1">
+        <div class="guide-sec-head">
+          <h2>① 5 分钟快速上手（4 步闭环）</h2>
+          <span class="text-xs text-muted">严格遵循只读采集 → 脱敏摆渡 → 零重启热修 → 人工验真</span>
+        </div>
+        <div class="guide-step-grid">
+          <div class="guide-card">
+            <div class="guide-step-no mono">STEP 01</div>
+            <h3>纳管目标资产</h3>
+            <p>支持银河麒麟 V10（服务器 RPM / 桌面 DEB）、Ubuntu、CentOS / Rocky 与 Windows Server。凭证落库隔离，导出与界面全脱敏。</p>
+            <button type="button" class="btn btn-xs" onclick="OpsShield.navigate('assets')">前往多架构资产 →</button>
+          </div>
+          <div class="guide-card">
+            <div class="guide-step-no mono">STEP 02</div>
+            <h3>只读扫描与导出清单</h3>
+            <p>无 Agent 只读采集软件版本与 /proc 内存旧库映射，自动识别发行版 Backport 免升项，一键导出脱敏需求清单或 SBOM。</p>
+            <button type="button" class="btn btn-xs" onclick="OpsShield.navigate('scanner')">前往漏洞与清单 →</button>
+          </div>
+          <div class="guide-card">
+            <div class="guide-step-no mono">STEP 03</div>
+            <h3>外网备包构建总包</h3>
+            <p>在联网备包端同步 OSV.dev + CISA KEV 情报，导入 SBOM 碰撞后一键打包【最新漏洞库 + 适配补丁】二合一离线总包。</p>
+            <button type="button" class="btn btn-xs" onclick="OpsShield.navigate('workshop')">前往备包工坊 →</button>
+          </div>
+          <div class="guide-card">
+            <div class="guide-step-no mono">STEP 04</div>
+            <h3>热修、验真与回滚</h3>
+            <p>单次导入二合一总包自动升库重算，按波次预演冲击半径、执行灰度热切，再完成 4 项独立探针手动验真与快照归档。</p>
+            <button type="button" class="btn btn-xs btn-primary" onclick="OpsShield.navigate('patcher')">前往热修工作台 →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 2: Air-Gap Dual Plans -->
+      <section class="guide-section" id="guide-plans" data-stagger="2">
+        <div class="guide-sec-head">
+          <h2>② 跨网隔离双方案对照</h2>
+          <span class="text-xs text-muted">所有离线包均携带 SHA256 校验，导入时自动验签并拒绝篡改或残缺包</span>
+        </div>
+        <div class="guide-dual-grid">
+          <div class="guide-card">
+            <div class="guide-card-tag mono">方案一 · 离线漏洞库增量更新</div>
+            <h3>仅摆渡漏洞库 → 免连机秒级重算</h3>
+            <p>适合内网已有软件底账、只想快速核查新增 0day / CISA KEV 的场景。导出 <span class="mono">opsshield_vulndb_*.json</span>，在内网「漏洞与清单」导入即可毫秒级重算存量主机。</p>
+            <div class="guide-kv"><span>产出文件</span><span class="mono">opsshield_vulndb_*.json</span></div>
+            <div class="guide-kv"><span>导入入口</span><span>顶部漏洞库徽标 / 发现中心</span></div>
+          </div>
+          <div class="guide-card guide-card-accent">
+            <div class="guide-card-tag mono">方案二 · 一趟流二合一总包（推荐）</div>
+            <h3>脱敏 SBOM → 漏洞库 + 补丁包一次摆渡</h3>
+            <p>内网导出不含密码与完整 IP 的 SBOM 快照；外网完成碰撞并封装 <span class="mono">all_in_one</span> 总包（.zip）。拷回内网单次导入，自动完成「① 升库 → ② 重算 → ③ 补丁配对」。</p>
+            <div class="guide-kv"><span>产出文件</span><span class="mono">opsshield_allinone_*.zip</span></div>
+            <div class="guide-kv"><span>导入入口</span><span>热修页拖拽区 / 漏洞与清单</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3: SSH & VM Troubleshooting -->
+      <section class="guide-section" id="guide-ssh" data-stagger="3">
+        <div class="guide-sec-head">
+          <h2>③ 真实主机接入与 SSH 连不上排障手册</h2>
+          <span class="text-xs text-muted">支持密码认证（含 PAM keyboard-interactive 自动回退）与 RSA / Ed25519 / ECDSA 私钥认证</span>
+        </div>
+
+        <div class="guide-alert">
+          <strong>最常见故障：提示「TCP 端口已连通但未收到 SSH 握手（No existing session）」或「10.0.2.15 超时」？</strong>
+          <span>① <strong>10.0.2.15</strong> 是 QEMU/VirtualBox NAT 内部地址，宿主机无法直连——请填写端口转发地址（例如 <span class="mono">127.0.0.1</span>，端口 <span class="mono">22223</span>）；② 若已用端口转发仍超时无握手，90% 是麒麟桌面「<strong>安全中心 → 网络保护/防火墙</strong>」拦截了 22 端口，或 <code>sshd</code> 未启动。</span>
+        </div>
+
+        <div class="guide-troubleshoot-grid">
+          <div class="guide-card">
+            <h3>1. 银河麒麟桌面 V10 (DEB) 开启 SSH 并放行防火墙</h3>
+            <p>桌面版默认可能未安装 <code>openssh-server</code>，或安全中心防火墙默认拦截入站 22 端口：</p>
+            <div class="code-block">sudo apt update && sudo apt install -y openssh-server
+sudo systemctl enable --now ssh
+sudo ss -tlnp | grep :22
+sudo ufw allow 22/tcp 2>/dev/null || true
+ip -4 a</div>
+            <p class="text-xs text-muted" style="margin-top:8px;">若仍无响应，打开麒麟桌面 <strong>「安全中心 → 网络保护 → 防火墙」</strong> 将 22 端口加入允许列表，或临时切换为关闭状态再点 OpsShield 连接探测。</p>
+          </div>
+
+          <div class="guide-card">
+            <h3>2. 银河麒麟服务器 V10 / CentOS / Rocky (RPM)</h3>
+            <p>检查 <code>sshd</code> 服务、<code>firewalld</code> 与 <code>KYSEC</code> 访问控制状态：</p>
+            <div class="code-block">sudo systemctl enable --now sshd
+sudo firewall-cmd --permanent --add-service=ssh && sudo firewall-cmd --reload
+sudo getstatus 2>/dev/null || true
+sudo ss -tlnp | grep :22</div>
+            <p class="text-xs text-muted" style="margin-top:8px;">如使用 root 密码登录且提示「认证失败」，请检查 <code>/etc/ssh/sshd_config</code> 中 <code>PasswordAuthentication yes</code> 与 <code>PermitRootLogin yes</code>。</p>
+          </div>
+
+          <div class="guide-card">
+            <h3>3. QEMU / VirtualBox NAT 端口转发检查</h3>
+            <p>若在 QEMU 启动参数中使用了 <code>hostfwd=tcp:127.0.0.1:22223-:22</code>，请确保 OpsShield 填写：</p>
+            <div class="guide-kv"><span>IP / 主机地址</span><span class="mono">127.0.0.1</span></div>
+            <div class="guide-kv"><span>SSH 端口</span><span class="mono">22223</span></div>
+            <div class="guide-kv"><span>认证方式</span><span class="mono">password / key</span></div>
+            <div class="code-block">Test-NetConnection 127.0.0.1 -Port 22223
+ssh kylin@127.0.0.1 -p 22223</div>
+          </div>
+
+          <div class="guide-card">
+            <h3>4. 常见报错对照表</h3>
+            <div class="guide-kv"><span>10.0.2.x 超时</span><span>NAT 内部 IP，改用端口转发或桥接</span></div>
+            <div class="guide-kv"><span>拒绝连接 (Refused)</span><span>sshd 未安装或未监听目标端口</span></div>
+            <div class="guide-kv"><span>无 SSH 握手</span><span>防火墙/安全中心拦截 22 或转发失配</span></div>
+            <div class="guide-kv"><span>认证失败 (Auth)</span><span>账号密码错误或 sshd 禁用了密码登录</span></div>
+            <div class="guide-kv"><span>Windows WinRM</span><span>默认探测 5985/5986 TCP 端口连通性</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4: L1-L4 Patching & Safety Guardrails -->
+      <section class="guide-section" id="guide-levels" data-stagger="4">
+        <div class="guide-sec-head">
+          <h2>④ L1–L4 平滑热修分级与安全红线</h2>
+          <span class="text-xs text-muted">所有脚本均经代码级零重启硬锁校验，杜绝误操作导致业务主机自动重启</span>
+        </div>
+        <div class="guide-step-grid">
+          <div class="guide-card">
+            <div class="guide-step-no mono" style="color:var(--emerald);">L1 · 真热修复</div>
+            <h3>零中断热切 / 内存重载</h3>
+            <p>Nginx USR2 平滑热切、OpenSSH 保活防失联看门狗、释放旧 <code>libssl.so</code> 映射，业务连接 0 断开。</p>
+          </div>
+          <div class="guide-card">
+            <div class="guide-step-no mono" style="color:var(--brand-hover);">L2 · 集群滚动</div>
+            <h3>摘流 → 升级 → 探针 → 挂回</h3>
+            <p>面向主从/负载均衡节点，单节点摘流热修并校验健康探针后挂回，对外服务连续可用。</p>
+          </div>
+          <div class="guide-card">
+            <div class="guide-step-no mono" style="color:var(--copilot-ink);">L3 · 软链蓝绿</div>
+            <h3>原子切换 · 异常秒级回退</h3>
+            <p>独立目录部署、校验配置后原子切换，先试点 1 台金丝雀并通过 4 项探针后再放量。</p>
+          </div>
+          <div class="guide-card">
+            <div class="guide-step-no mono" style="color:var(--amber);">L4 · 静默预装</div>
+            <h3>硬锁禁止自动重启</h3>
+            <p>内核 / glibc / Windows KB 仅执行静默预装，待人工维护窗口重启后在验证弹窗确认转正。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 5: AI Copilot & Shortcuts -->
+      <section class="guide-section" id="guide-copilot" data-stagger="5">
+        <div class="guide-sec-head">
+          <h2>⑤ V2.0 智能 AI 副驾与快捷键速查</h2>
+          <span class="text-xs text-muted">默认零模型纯内网规则图谱可用；亦可接入 Ollama / vLLM / OpenAI 兼容接口</span>
+        </div>
+        <div class="guide-dual-grid">
+          <div class="guide-card">
+            <h3>点击体验 ⌘K AI 副驾示例问法</h3>
+            <div class="copilot-prompts" style="margin-top:8px;">
+              <button type="button" class="copilot-prompt-row" data-guide-ask="哪些麒麟 ARM64 主机存在在野利用高危漏洞且可零中断修复？">
+                <span>哪些麒麟 ARM64 主机存在在野利用高危漏洞且可零中断修复？</span>
+                <span class="copilot-enter">↵</span>
+              </button>
+              <button type="button" class="copilot-prompt-row" data-guide-ask="解释当前资产的 Backport 安全免升核验结果">
+                <span>解释当前资产的 Backport 安全免升核验结果</span>
+                <span class="copilot-enter">↵</span>
+              </button>
+              <button type="button" class="copilot-prompt-row" data-guide-ask="生成面向管理层的本周零中断修复中文摘要">
+                <span>生成面向管理层的本周零中断修复中文摘要</span>
+                <span class="copilot-enter">↵</span>
+              </button>
+            </div>
+          </div>
+          <div class="guide-card">
+            <h3>全局快捷键与效率技巧</h3>
+            <div class="guide-shortcut-grid">
+              <div class="guide-kv"><span>呼出 AI 副驾与指令岛</span><kbd class="v2-cmd-kbd mono">⌘ / Ctrl + K</kbd></div>
+              <div class="guide-kv"><span>关闭弹窗 / 抽屉 / 指令岛</span><kbd class="v2-cmd-kbd mono">ESC</kbd></div>
+              <div class="guide-kv"><span>命令列表上下选择</span><kbd class="v2-cmd-kbd mono">↑ / ↓</kbd></div>
+              <div class="guide-kv"><span>执行选中指令或发起提问</span><kbd class="v2-cmd-kbd mono">Enter ↵</kbd></div>
+              <div class="guide-kv"><span>内网大模型配置入口</span><span>指令岛左下角「内网 LLM 设置」</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    `;
+
+    el.querySelectorAll("[data-guide-jump]").forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.dataset.guideJump;
+        el.querySelectorAll("[data-guide-jump]").forEach((b) => b.classList.toggle("active", b === btn));
+        const sec = document.getElementById(id);
+        if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      };
+    });
+
+    el.querySelectorAll("[data-guide-ask]").forEach((btn) => {
+      btn.onclick = () => {
+        ns.openCmdPalette();
+        ns.askCopilot(btn.dataset.guideAsk);
+      };
+    });
+
+    if (targetSec) {
+      const secId = targetSec.startsWith("guide-") ? targetSec : `guide-${targetSec}`;
+      const matchBtn = el.querySelector(`[data-guide-jump="${secId}"]`);
+      if (matchBtn) {
+        el.querySelectorAll("[data-guide-jump]").forEach((b) => b.classList.toggle("active", b === matchBtn));
+      }
+      setTimeout(() => {
+        const sec = document.getElementById(secId);
+        if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
     }
   };
 })(window.OpsShield);

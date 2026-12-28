@@ -181,6 +181,94 @@ def collect_local_host_fingerprint() -> Dict[str, Any]:
     }
 
 
+def _probe_ssh_banner(ip: str, port: int, timeout: float = 6.0) -> Tuple[bool, str, str]:
+    """Pre-flight raw TCP + SSH banner probe with actionable Chinese diagnostics."""
+    host_ip = (ip or "").strip()
+    if not host_ip:
+        return False, "主机 IP/地址为空，请在主机设置中填写正确地址", ""
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        try:
+            sock.connect((host_ip, port))
+        except socket.timeout:
+            if host_ip.startswith("10.0.2."):
+                return (
+                    False,
+                    f"SSH 连接超时（{host_ip}:{port}）：检测到 10.0.2.x 是 VirtualBox/QEMU 的 NAT 内部地址，宿主机无法直连。"
+                    "请改用端口转发地址（如 127.0.0.1:22223）或切换至桥接 / 仅主机模式。",
+                    "",
+                )
+            return (
+                False,
+                f"TCP 连接超时（{host_ip}:{port}）：请确认目标 IP 与端口正确、网络路由可达，且目标主机防火墙已放行 {port} 端口。",
+                "",
+            )
+        except ConnectionRefusedError:
+            return (
+                False,
+                f"端口 {host_ip}:{port} 拒绝连接：目标主机未安装或未启动 SSH 服务。"
+                "请在目标机执行：sudo apt install -y openssh-server && sudo systemctl enable --now ssh（麒麟服务器版使用 yum/dnf）。",
+                "",
+            )
+        except OSError as exc:
+            return False, redact_text(f"无法建立 TCP 连接（{host_ip}:{port}）：{exc}"), ""
+
+        try:
+            data = sock.recv(256)
+        except socket.timeout:
+            return (
+                False,
+                "TCP 端口已连通但未收到 SSH 握手（No SSH Banner / No existing session）："
+                "常见原因 ① 麒麟桌面「安全中心 → 网络保护/防火墙」或 ufw/iptables 正在拦截 22 端口（请放行 22 端口或关闭防火墙拦截）；"
+                "② 虚拟机未运行 sshd（执行 ss -tlnp | grep :22 核查）；"
+                "③ QEMU 端口转发模式下虚拟机网卡 IP 不再是 10.0.2.15。",
+                "",
+            )
+        except OSError as exc:
+            return False, redact_text(f"读取 SSH 握手失败（{host_ip}:{port}）：{exc}"), ""
+
+        if not data:
+            return (
+                False,
+                f"TCP 端口 {host_ip}:{port} 连接后立即断开（空响应）："
+                "常见于虚拟机端口转发目标端口未监听（sshd 未启动）或安全策略直接丢弃连接。",
+                "",
+            )
+
+        banner = data.decode("utf-8", errors="ignore").strip().splitlines()[0]
+        if not banner.upper().startswith("SSH-"):
+            return (
+                False,
+                f"端口 {host_ip}:{port} 返回的不是 SSH 协议握手（收到：{banner[:40]}），请确认填写的是 SSH 端口。",
+                banner,
+            )
+        return True, "SSH 协议握手正常", banner
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+
+
+def _load_pkey_from_string(pem_text: str) -> Any:
+    """Load RSA / Ed25519 / ECDSA private key from raw PEM string."""
+    import io
+    import paramiko
+
+    last_err: Optional[Exception] = None
+    for cls_name in ("RSAKey", "Ed25519Key", "ECDSAKey"):
+        cls = getattr(paramiko, cls_name, None)
+        if cls is None:
+            continue
+        try:
+            return cls.from_private_key(io.StringIO(pem_text))
+        except Exception as exc:
+            last_err = exc
+    raise ValueError(f"无法解析私钥内容（仅支持 RSA/Ed25519/ECDSA PEM）: {last_err}")
+
+
 def _collect_ssh_readonly(host: Dict[str, Any]) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
     """Read-only Paramiko SSH fingerprint & installed component collector."""
     try:
@@ -188,30 +276,67 @@ def _collect_ssh_readonly(host: Dict[str, Any]) -> Tuple[bool, str, Optional[Dic
     except ImportError:
         return False, "缺少 paramiko 依赖，无法执行 SSH 扫描", None
 
+    ip = (host.get("ip") or "").strip()
+    port = int(host.get("port") or 22)
+    username = (host.get("username") or "root").strip()
+    secret = host.get("_raw_secret", "")
+    auth_type = (host.get("auth_type") or "password").strip()
+
+    # Pre-flight raw TCP + SSH banner check for crisp Chinese diagnostics
+    banner_ok, banner_msg, _ = _probe_ssh_banner(ip, port, timeout=6.0)
+    if not banner_ok:
+        return False, banner_msg, None
+
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    transport = None
     try:
         connect_kwargs: Dict[str, Any] = {
-            "hostname": host["ip"],
-            "port": int(host.get("port") or 22),
-            "username": host.get("username") or "root",
-            "timeout": 5,
-            "banner_timeout": 5,
-            "auth_timeout": 5,
+            "hostname": ip,
+            "port": port,
+            "username": username,
+            "timeout": 10,
+            "banner_timeout": 15,
+            "auth_timeout": 10,
         }
-        secret = host.get("_raw_secret", "")
-        if host.get("auth_type") == "key" and secret:
+        if auth_type == "key" and secret:
             if Path(secret).exists():
                 connect_kwargs["key_filename"] = secret
             else:
-                import io
-                connect_kwargs["pkey"] = paramiko.RSAKey.from_private_key(io.StringIO(secret))
+                connect_kwargs["pkey"] = _load_pkey_from_string(secret)
         elif secret:
             connect_kwargs["password"] = secret
+            # Prevent local ~/.ssh keys from exhausting server MaxAuthTries
+            connect_kwargs["look_for_keys"] = False
+            connect_kwargs["allow_agent"] = False
 
-        client.connect(**connect_kwargs)
+        used_kbi = False
+        try:
+            client.connect(**connect_kwargs)
+        except (paramiko.ssh_exception.BadAuthenticationType, paramiko.ssh_exception.AuthenticationException):
+            if auth_type != "password" or not secret:
+                raise
+            # Automatic PAM keyboard-interactive fallback (common on Kylin/CentOS hardened sshd)
+            transport = paramiko.Transport((ip, port))
+            transport.banner_timeout = 15
+            transport.auth_timeout = 10
+            transport.start_client(timeout=10)
+
+            def _kbi_handler(_title: str, _instructions: str, prompt_list: List[Tuple[str, bool]]) -> List[str]:
+                return [secret for _ in prompt_list]
+
+            transport.auth_interactive(username, _kbi_handler)
+            if not transport.is_authenticated():
+                raise paramiko.ssh_exception.AuthenticationException("keyboard-interactive auth failed")
+            used_kbi = True
 
         def run_ro(cmd: str) -> str:
+            if used_kbi and transport is not None:
+                chan = transport.open_session(timeout=8)
+                chan.exec_command(cmd)
+                out = chan.makefile("r", -1).read().decode("utf-8", errors="ignore").strip()
+                chan.close()
+                return out
             _, stdout, _ = client.exec_command(cmd, timeout=8)
             return stdout.read().decode("utf-8", errors="ignore").strip()
 
@@ -288,9 +413,20 @@ def _collect_ssh_readonly(host: Dict[str, Any]) -> Tuple[bool, str, Optional[Dic
             "installed_components": installed if installed else host.get("installed_components", []),
             "runtime_maps": runtime_maps,
         }
+    except paramiko.ssh_exception.AuthenticationException:
+        return (
+            False,
+            "SSH 认证失败：请确认用户名、密码正确，且目标机 /etc/ssh/sshd_config 未禁止该用户密码登录（如 PermitRootLogin / PasswordAuthentication）。",
+            None,
+        )
     except Exception as exc:
         return False, redact_text(f"SSH 连接失败: {exc}"), None
     finally:
+        if transport is not None:
+            try:
+                transport.close()
+            except Exception:
+                pass
         client.close()
 
 
@@ -541,6 +677,7 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
 
         scanned_hosts: List[Dict[str, Any]] = []
         all_new_findings: List[Dict[str, Any]] = []
+        scan_warnings: List[str] = []
 
         # Create scan_job first to get ID
         cur = conn.execute(
@@ -587,7 +724,7 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
                     ),
                 )
             elif host["protocol"] == "ssh":
-                ok, _, fp = _collect_ssh_readonly(host)
+                ok, msg, fp = _collect_ssh_readonly(host)
                 if ok and fp:
                     host.update(fp)
                     conn.execute(
@@ -606,8 +743,9 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
                         ),
                     )
                 else:
+                    scan_warnings.append(f"{host['name']}: {msg}")
                     conn.execute(
-                        "UPDATE hosts SET last_scan_at=?, sbom_collected_at=?, updated_at=? WHERE id=?",
+                        "UPDATE hosts SET status='offline', last_scan_at=?, sbom_collected_at=?, updated_at=? WHERE id=?",
                         (scan_ts, scan_ts, scan_ts, host["id"]),
                     )
             else:
@@ -682,6 +820,7 @@ def run_vulnerability_scan(host_ids: Optional[List[int]] = None) -> Dict[str, An
             "medium": medium_cnt,
             "backport_safe": bp_cnt,
             "stale_memory_so": stale_cnt,
+            "warnings": scan_warnings,
         }
         conn.execute(
             """

@@ -318,7 +318,7 @@ def api_create_host(payload: HostCreate):
                     payload.topology,
                     payload.health_probe_url,
                     payload.health_probe_port,
-                    payload.username,
+                    payload.username.strip(),
                     payload.auth_type,
                     payload.credential_secret,
                     payload.kysec_mode,
@@ -349,6 +349,10 @@ def api_create_host(payload: HostCreate):
 @app.put("/api/hosts/{host_id}")
 def api_update_host(host_id: int, payload: HostUpdate):
     updates = payload.model_dump(exclude_none=True)
+    if "ip" in updates:
+        updates["ip"] = str(updates["ip"]).strip()
+    if "username" in updates:
+        updates["username"] = str(updates["username"]).strip()
     if "credential_secret" in updates and updates["credential_secret"] in ("", "******"):
         updates.pop("credential_secret")
     if not updates:

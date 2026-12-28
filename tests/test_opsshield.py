@@ -613,3 +613,64 @@ def test_v2_copilot_offline_queries_and_llm_config_redaction(client: TestClient)
         "/api/intelligence/copilot/config",
         json={"enabled": False, "provider": "ollama", "endpoint_url": "http://127.0.0.1:11434/api/chat", "model": "qwen2.5:7b"},
     )
+
+
+def test_ssh_banner_probe_diagnostics_and_host_auth_type(client: TestClient):
+    import socket
+    import threading
+    from app.services.scanner import _probe_ssh_banner
+
+    # 1. NAT internal 10.0.2.x timeout yields friendly Chinese guidance
+    ok_nat, msg_nat, _ = _probe_ssh_banner("10.0.2.15", 22, timeout=0.25)
+    assert ok_nat is False
+    assert "10.0.2.x" in msg_nat and "NAT" in msg_nat
+
+    # 2. Local TCP socket that accepts connection and sends zero bytes triggers firewall/no-banner hint
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    stop = threading.Event()
+
+    def _hold():
+        conn, _ = srv.accept()
+        stop.wait(timeout=3.0)
+        conn.close()
+        srv.close()
+
+    t = threading.Thread(target=_hold, daemon=True)
+    t.start()
+    try:
+        ok_b, msg_b, _ = _probe_ssh_banner("127.0.0.1", port, timeout=0.4)
+        assert ok_b is False
+        assert "未收到 SSH 握手" in msg_b and "防火墙" in msg_b
+    finally:
+        stop.set()
+        t.join(timeout=1.5)
+
+    # 3. Host create/update preserves auth_type and strips whitespace on ip & username
+    created = client.post(
+        "/api/hosts",
+        json={
+            "name": "SSH测试节点",
+            "ip": " 127.0.0.1 ",
+            "port": 22223,
+            "protocol": "ssh",
+            "username": " kylin ",
+            "auth_type": "key",
+            "credential_secret": "DUMMY_KEY_PATH",
+        },
+    )
+    assert created.status_code == 201
+    ch = created.json()
+    assert ch["ip"] == "127.0.0.1"
+    assert ch["username"] == "kylin"
+    assert ch["auth_type"] == "key"
+
+    updated = client.put(
+        f"/api/hosts/{ch['id']}",
+        json={"username": " root ", "auth_type": "password"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["username"] == "root"
+    assert updated.json()["auth_type"] == "password"
