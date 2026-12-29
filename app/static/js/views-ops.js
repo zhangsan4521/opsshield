@@ -319,7 +319,28 @@ window.OpsShield = window.OpsShield || {};
     `;
 
     el.innerHTML = `
-      ${ns.renderDiscoverSubnav ? ns.renderDiscoverSubnav("workshop") : ""}
+      <section class="domain-context-banner is-online" data-stagger="0" aria-label="当前处于外网联网端模式">
+        <div class="domain-banner-left">
+          <div class="domain-banner-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M3.6 9h16.8M3.6 15h16.8"/>
+              <path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+            </svg>
+          </div>
+          <div class="domain-banner-copy">
+            <div class="domain-banner-title">
+              <span>当前处于：外网联网端</span>
+              <span class="domain-banner-chip">联网备包 · 公网情报同步</span>
+            </div>
+            <p class="domain-banner-desc">此模式仅用于可连公网的备包机（同步 OSV/KEV 漏洞库、碰撞内网脱敏 SBOM 并构建离线总包），不会扫描或修改内网生产主机。</p>
+          </div>
+        </div>
+        <button type="button" class="btn domain-banner-back" onclick="const b=document.getElementById('btnModeOffline'); if(b){b.click();}else{OpsShield.navigate('dashboard');}">
+          ← 切回内网离线端
+        </button>
+      </section>
+
       <div class="view-header" data-stagger="0">
         <div class="view-header-copy">
           <h1 class="view-title">联网备包与漏洞情报工坊</h1>

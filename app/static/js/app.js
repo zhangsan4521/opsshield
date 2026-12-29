@@ -4,6 +4,7 @@ window.OpsShield = window.OpsShield || {};
 (function (ns) {
   let currentView = "dashboard";
   let currentMode = "intranet";
+  let lastIntranetView = "dashboard";
   const THEME_KEY = "opsshield_theme_v20";
 
   const VIEW_RENDERERS = {
@@ -20,20 +21,20 @@ window.OpsShield = window.OpsShield || {};
     dashboard: "mission",
     scanner: "discover",
     assets: "discover",
-    workshop: "discover",
+    workshop: "online",
     patcher: "remediate",
     rollback: "timeline",
     guide: "guide",
   };
 
   const VIEW_SUBTITLE = {
-    dashboard: "智盾总览 · Mission Control",
-    scanner: "发现中心 · 漏洞清单与离线摆渡",
-    assets: "发现中心 · 多架构资产纳管",
-    workshop: "发现中心 · 外网备包与情报工坊",
-    patcher: "热修与验证 · 冲击半径与逐项验真",
-    rollback: "时光回滚 · 快照与合规审计时间轴",
-    guide: "使用说明 · 操作手册与 SSH 排障指南",
+    dashboard: "内网离线端 · 智盾总览",
+    scanner: "内网离线端 · 漏洞清单与离线摆渡",
+    assets: "内网离线端 · 多架构资产纳管",
+    workshop: "外网联网端 · 公网 CVE 同步与离线备包",
+    patcher: "内网离线端 · 热修与逐项验真",
+    rollback: "内网离线端 · 时光回滚与审计",
+    guide: "内网离线端 · 使用说明与排障指南",
   };
 
   /* -------------------------------------------------------------------------
@@ -215,11 +216,51 @@ window.OpsShield = window.OpsShield || {};
   };
 
   ns.setWorkMode = function (mode) {
-    currentMode = mode;
+    const isOnline = mode === "online";
+    currentMode = isOnline ? "online" : "intranet";
+    document.documentElement.setAttribute("data-domain", isOnline ? "online" : "offline");
+    document.title = isOnline
+      ? "[外网联网端] OpsShield 御盾 2.0 — 公网情报与备包工坊"
+      : "[内网离线端] OpsShield 御盾 2.0 — 零中断热修复平台";
+
+    const btnOffline = document.getElementById("btnModeOffline");
+    const btnOnline = document.getElementById("btnModeOnline");
+    if (btnOffline) {
+      btnOffline.classList.toggle("active", !isOnline);
+      btnOffline.setAttribute("aria-selected", String(!isOnline));
+    }
+    if (btnOnline) {
+      btnOnline.classList.toggle("active", isOnline);
+      btnOnline.setAttribute("aria-selected", String(isOnline));
+    }
+
+    const railBadge = document.getElementById("railDomainBadge");
+    if (railBadge) railBadge.textContent = isOnline ? "联网" : "离线";
+
+    const lockIcon = document.getElementById("domainPillLockIcon");
+    const globeIcon = document.getElementById("domainPillGlobeIcon");
+    const pillPrefix = document.getElementById("domainPillPrefix");
+    if (lockIcon) lockIcon.classList.toggle("hidden", isOnline);
+    if (globeIcon) globeIcon.classList.toggle("hidden", !isOnline);
+    if (pillPrefix) pillPrefix.textContent = isOnline ? "联网源 ·" : "离线库 ·";
+
+    const scanBtn = document.getElementById("btnQuickScan");
+    const scanLabel = document.getElementById("quickScanLabel");
+    if (scanLabel) scanLabel.textContent = isOnline ? "同步公网 CVE" : "只读扫描";
+    if (scanBtn) scanBtn.title = isOnline ? "联网拉取最新 OSV.dev + CISA KEV 漏洞情报" : "执行全量只读基线扫描";
+
+    if (ns.motion && typeof ns.motion.refreshAmbientTheme === "function") {
+      ns.motion.refreshAmbientTheme();
+    }
   };
 
   ns.navigate = async function (view) {
     if (!VIEW_RENDERERS[view]) view = "dashboard";
+    if (view === "workshop" && currentView && currentView !== "workshop") {
+      lastIntranetView = currentView;
+    } else if (view !== "workshop") {
+      lastIntranetView = view;
+    }
     currentView = view;
     ns.setWorkMode(view === "workshop" ? "online" : "intranet");
 
@@ -587,6 +628,25 @@ window.OpsShield = window.OpsShield || {};
       btn.onclick = () => ns.navigate(btn.dataset.view);
     });
 
+    const btnModeOffline = document.getElementById("btnModeOffline");
+    if (btnModeOffline) {
+      btnModeOffline.onclick = () => {
+        if (currentMode === "online") {
+          ns.navigate(lastIntranetView || "dashboard");
+          ns.toast("已切换至 🔒 内网离线端（零外网隔离模式）", "info");
+        }
+      };
+    }
+    const btnModeOnline = document.getElementById("btnModeOnline");
+    if (btnModeOnline) {
+      btnModeOnline.onclick = () => {
+        if (currentMode !== "online") {
+          ns.navigate("workshop");
+          ns.toast("已切换至 🌐 外网联网端（公网 CVE 同步与离线备包）", "info");
+        }
+      };
+    }
+
     const cmdBtn = document.getElementById("btnCmdPalette");
     if (cmdBtn) cmdBtn.onclick = () => ns.openCmdPalette();
     const cmdBackdrop = document.getElementById("cmdBackdrop");
@@ -644,14 +704,25 @@ window.OpsShield = window.OpsShield || {};
       btn.disabled = true;
       if (ns.motion) ns.motion.setScanningState(true);
       try {
-        const res = await ns.api("/api/scan", { method: "POST", body: {} });
-        if (res.warnings && res.warnings.length) {
-          ns.toast(`扫描完成（${res.warnings.length} 台主机连接异常）：${res.warnings[0]}`, "warning");
+        if (currentMode === "online") {
+          const res = await ns.api("/api/intel/sync", { method: "POST", body: { max_per_component: 4 } });
+          ns.latestSyncResult = res;
+          ns.toast(
+            `公网情报同步完成：${res.new_version}（新增 ${res.added_count} / 更新 ${res.updated_count} / KEV ${res.kev_count}）`,
+            res.degraded ? "warning" : "success"
+          );
+          await ns.refreshIntelStatus();
+          await ns.navigate("workshop");
         } else {
-          ns.toast(`全量只读扫描完成：待修 ${res.open_vulns} 项 · Backport 免升 ${res.backport_safe} 项 · 内存旧库 ${res.stale_memory_so} 项`, "success");
+          const res = await ns.api("/api/scan", { method: "POST", body: {} });
+          if (res.warnings && res.warnings.length) {
+            ns.toast(`扫描完成（${res.warnings.length} 台主机连接异常）：${res.warnings[0]}`, "warning");
+          } else {
+            ns.toast(`全量只读扫描完成：待修 ${res.open_vulns} 项 · Backport 免升 ${res.backport_safe} 项 · 内存旧库 ${res.stale_memory_so} 项`, "success");
+          }
+          await ns.refreshIntelStatus();
+          await ns.navigate(currentView);
         }
-        await ns.refreshIntelStatus();
-        await ns.navigate(currentView);
       } catch (e) {
         ns.toast(e.message, "error");
       } finally {

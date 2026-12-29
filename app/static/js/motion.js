@@ -56,20 +56,38 @@ window.OpsShield = window.OpsShield || {};
 
     function getThemePalette() {
       const dark = document.documentElement.getAttribute("data-theme") !== "light";
+      const online = document.documentElement.getAttribute("data-domain") === "online";
+      if (online) {
+        return dark
+          ? {
+              baseFill: "rgba(251, 191, 36, 0.14)",
+              bloomRgb: "245, 158, 11",
+              bloomAlphaMax: 0.56,
+              haloRgb: "234, 88, 12",
+              haloAlpha: 0.085,
+            }
+          : {
+              baseFill: "rgba(180, 83, 9, 0.095)",
+              bloomRgb: "245, 158, 11",
+              bloomAlphaMax: 0.36,
+              haloRgb: "234, 88, 12",
+              haloAlpha: 0.045,
+            };
+      }
       return dark
         ? {
             baseFill: "rgba(148, 163, 184, 0.14)",
-            bloomRgb: "56, 189, 248",
-            bloomAlphaMax: 0.56,
-            haloRgb: "59, 130, 246",
-            haloAlpha: 0.065,
+            bloomRgb: "24, 184, 122",
+            bloomAlphaMax: 0.54,
+            haloRgb: "16, 185, 129",
+            haloAlpha: 0.075,
           }
         : {
             baseFill: "rgba(15, 23, 42, 0.085)",
-            bloomRgb: "37, 99, 235",
-            bloomAlphaMax: 0.36,
-            haloRgb: "37, 99, 235",
-            haloAlpha: 0.035,
+            bloomRgb: "16, 185, 129",
+            bloomAlphaMax: 0.34,
+            haloRgb: "16, 185, 129",
+            haloAlpha: 0.038,
           };
     }
 

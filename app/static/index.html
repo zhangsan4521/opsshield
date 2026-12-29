@@ -1,13 +1,16 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="dark" data-domain="offline">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OpsShield 御盾 2.0 — 智能多架构漏洞评估与零中断热修复平台</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%232F7CF6'%3E%3Cpath d='M12 2L4 5.5v6c0 5.1 3.4 9.8 8 11.2 4.6-1.4 8-6.1 8-11.2v-6L12 2z'/%3E%3Cpath d='M9 12.1l2.1 2.1 4-4.2' fill='none' stroke='%23FFFFFF' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/static/css/styles.css?v=20261228-v24" />
+  <title>[内网离线端] OpsShield 御盾 2.0 — 零中断热修复平台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2318B87A'%3E%3Cpath d='M12 2L4 5.5v6c0 5.1 3.4 9.8 8 11.2 4.6-1.4 8-6.1 8-11.2v-6L12 2z'/%3E%3Cpath d='M9 12.1l2.1 2.1 4-4.2' fill='none' stroke='%23FFFFFF' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=20261229-v25" />
 </head>
 <body class="v2-body">
+  <!-- Full-width 3px Domain Identity Signal Bar (Emerald Offline vs Amber-Orange Online) -->
+  <div class="domain-top-bar" aria-hidden="true"></div>
+
   <!-- Subtle atmospheric ambient backdrop (zero clutter) -->
   <div class="ambient-backdrop" aria-hidden="true">
     <canvas id="ambientCanvas" class="ambient-canvas" aria-hidden="true"></canvas>
@@ -25,6 +28,7 @@
             <path d="m9 12 2 2 4-4"/>
           </svg>
         </button>
+        <div class="v2-rail-domain-badge" id="railDomainBadge" title="当前运行端模式">离线</div>
 
         <nav class="v2-rail-nav" aria-label="四大核心空间">
           <button class="v2-rail-item active" data-view="dashboard" data-space="mission" type="button" title="智盾总览 (Mission Control)">
@@ -77,6 +81,19 @@
             </span>
             <span class="v2-rail-label">指南</span>
           </button>
+
+          <div class="v2-rail-sep" aria-hidden="true"></div>
+
+          <button class="v2-rail-item v2-rail-online-item" data-view="workshop" data-space="online" type="button" title="切换至外网联网端：公网 CVE 同步与离线总包构建">
+            <span class="v2-rail-pill">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M3.6 9h16.8M3.6 15h16.8"/>
+                <path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+              </svg>
+            </span>
+            <span class="v2-rail-label">联网端</span>
+          </button>
         </nav>
       </div>
 
@@ -102,7 +119,22 @@
             <span class="v2-brand-title">OpsShield 御盾</span>
             <span class="v2-version-badge mono">V2.0</span>
           </div>
-          <div class="v2-space-sub" id="spaceSubtitle">智盾总览 · Mission Control</div>
+          <div class="v2-space-sub" id="spaceSubtitle">内网离线端 · 智盾总览</div>
+        </div>
+
+        <div class="domain-switcher" id="domainSwitcher" role="tablist" aria-label="运行端切换：内网离线端 / 外网联网端">
+          <button type="button" class="domain-switch-btn active" id="btnModeOffline" data-domain-target="intranet" role="tab" aria-selected="true" title="内网离线端：只读扫描、离线导包、零中断热修与回滚（零外网访问）">
+            <svg class="domain-switch-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+            </svg>
+            <span>内网离线端</span>
+          </button>
+          <button type="button" class="domain-switch-btn" id="btnModeOnline" data-domain-target="online" role="tab" aria-selected="false" title="外网联网端：同步 OSV/KEV 公网 CVE 与构建离线升级总包">
+            <svg class="domain-switch-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+            </svg>
+            <span>外网联网端</span>
+          </button>
         </div>
 
         <button class="v2-cmd-island" id="btnCmdPalette" type="button" title="呼出御盾 AI 副驾与全局指令岛 (Ctrl+K / ⌘K)">
@@ -116,12 +148,15 @@
         </button>
 
         <div class="v2-topbar-right">
-          <button class="v2-status-pill" id="btnVulnDbPill" type="button" title="离线漏洞库详情与同步中心">
-            <svg class="v2-lock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <button class="v2-status-pill" id="btnVulnDbPill" type="button" title="漏洞库详情与同步中心">
+            <svg id="domainPillLockIcon" class="v2-lock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
               <rect x="5" y="11" width="14" height="10" rx="2"/>
               <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
             </svg>
-            <span class="v2-airgap-text">离线隔离 ·</span>
+            <svg id="domainPillGlobeIcon" class="v2-globe-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+            </svg>
+            <span class="v2-airgap-text" id="domainPillPrefix">离线库 ·</span>
             <span id="topbarCatalogVer" class="mono">加载中...</span>
             <span class="vulndb-kev-tag hidden" id="topbarKevBadge"></span>
           </button>
@@ -129,7 +164,7 @@
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
             </svg>
-            <span>只读扫描</span>
+            <span id="quickScanLabel">只读扫描</span>
           </button>
         </div>
 
@@ -246,10 +281,10 @@
   <script src="/static/vendor/gsap/TextPlugin.min.js?v=3.13.0"></script>
   <script src="/static/vendor/gsap/ScrollTrigger.min.js?v=3.13.0"></script>
 
-  <script src="/static/js/api.js?v=20261228-v23"></script>
-  <script src="/static/js/motion.js?v=20261228-v23"></script>
-  <script src="/static/js/views-core.js?v=20261228-v23"></script>
-  <script src="/static/js/views-ops.js?v=20261228-v23"></script>
-  <script src="/static/js/app.js?v=20261228-v23"></script>
+  <script src="/static/js/api.js?v=20261229-v25"></script>
+  <script src="/static/js/motion.js?v=20261229-v25"></script>
+  <script src="/static/js/views-core.js?v=20261229-v25"></script>
+  <script src="/static/js/views-ops.js?v=20261229-v25"></script>
+  <script src="/static/js/app.js?v=20261229-v25"></script>
 </body>
 </html>

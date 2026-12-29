@@ -11,15 +11,22 @@ window.OpsShield = window.OpsShield || {};
     const items = [
       { view: "scanner", label: "漏洞与清单" },
       { view: "assets", label: "多架构资产" },
-      { view: "workshop", label: "外网备包工坊" },
     ];
     return `
-      <div class="discover-subnav" role="tablist" aria-label="发现中心子空间" data-stagger="0">
-        ${items
-          .map(
-            (it) => `<button type="button" class="discover-tab ${it.view === activeView ? "active" : ""}" role="tab" aria-selected="${it.view === activeView ? "true" : "false"}" onclick="OpsShield.navigate('${it.view}')">${esc(it.label)}</button>`
-          )
-          .join("")}
+      <div class="discover-subnav-row" data-stagger="0">
+        <div class="discover-subnav" role="tablist" aria-label="发现中心子空间">
+          ${items
+            .map(
+              (it) => `<button type="button" class="discover-tab ${it.view === activeView ? "active" : ""}" role="tab" aria-selected="${it.view === activeView ? "true" : "false"}" onclick="OpsShield.navigate('${it.view}')">${esc(it.label)}</button>`
+            )
+            .join("")}
+        </div>
+        <button type="button" class="discover-online-shortcut" onclick="OpsShield.navigate('workshop')" title="切换至外网联网端构建离线总包">
+          <svg class="domain-switch-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+          </svg>
+          <span>需要备包？切换至外网联网端 →</span>
+        </button>
       </div>
     `;
   };
