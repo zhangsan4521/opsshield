@@ -11,6 +11,8 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from app.paths import get_app_root, get_default_data_dir
+
 TZ_CN = timezone(timedelta(hours=8))
 
 SENSITIVE_KEYS = (
@@ -24,13 +26,18 @@ SENSITIVE_KEYS = (
     "api_key",
 )
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-_DATA_DIR = BASE_DIR / "data"
+BASE_DIR = get_app_root()
+_DATA_DIR: Optional[Path] = None
 
 
 def get_data_dir() -> Path:
-    env_dir = os.environ.get("OPSSHIELD_DATA_DIR")
-    path = Path(env_dir) if env_dir else _DATA_DIR
+    env_dir = os.environ.get("OPSSHIELD_DATA_DIR", "").strip()
+    if env_dir:
+        path = Path(env_dir)
+    elif _DATA_DIR is not None:
+        path = _DATA_DIR
+    else:
+        path = get_default_data_dir()
     path.mkdir(parents=True, exist_ok=True)
     (path / "packages").mkdir(parents=True, exist_ok=True)
     (path / "backups").mkdir(parents=True, exist_ok=True)
@@ -175,6 +182,11 @@ CREATE TABLE IF NOT EXISTS findings (
     discovered_via TEXT NOT NULL DEFAULT 'live_scan',
     catalog_version TEXT NOT NULL DEFAULT '',
     references_json TEXT NOT NULL DEFAULT '[]',
+    verify_status TEXT NOT NULL DEFAULT 'unverified',
+    verify_note TEXT NOT NULL DEFAULT '',
+    verify_result_json TEXT NOT NULL DEFAULT '{}',
+    verified_at TEXT NOT NULL DEFAULT '',
+    verified_by TEXT NOT NULL DEFAULT '',
     detected_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY(host_id) REFERENCES hosts(id) ON DELETE CASCADE
@@ -222,6 +234,11 @@ CREATE TABLE IF NOT EXISTS snapshots (
     patch_level TEXT NOT NULL,
     probe_result_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT 'active',
+    verify_status TEXT NOT NULL DEFAULT 'unverified',
+    verify_note TEXT NOT NULL DEFAULT '',
+    verify_result_json TEXT NOT NULL DEFAULT '{}',
+    verified_at TEXT NOT NULL DEFAULT '',
+    verified_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     rolled_back_at TEXT DEFAULT '',
     FOREIGN KEY(host_id) REFERENCES hosts(id) ON DELETE CASCADE
@@ -236,6 +253,12 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     result TEXT NOT NULL DEFAULT 'success',
     detail_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
 );
 """
 
@@ -445,6 +468,16 @@ def init_db(seed: bool = True) -> None:
         _ensure_column(conn, "findings", "discovered_via", "TEXT NOT NULL DEFAULT 'live_scan'")
         _ensure_column(conn, "findings", "catalog_version", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "findings", "references_json", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "findings", "verify_status", "TEXT NOT NULL DEFAULT 'unverified'")
+        _ensure_column(conn, "findings", "verify_note", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "findings", "verify_result_json", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "findings", "verified_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "findings", "verified_by", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "snapshots", "verify_status", "TEXT NOT NULL DEFAULT 'unverified'")
+        _ensure_column(conn, "snapshots", "verify_note", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "snapshots", "verify_result_json", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "snapshots", "verified_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "snapshots", "verified_by", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "package_bundles", "bundle_type", "TEXT NOT NULL DEFAULT 'patch_only'")
         if seed:
             count = conn.execute("SELECT COUNT(*) FROM hosts").fetchone()[0]

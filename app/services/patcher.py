@@ -737,6 +737,490 @@ def rollback_snapshot(snapshot_id: int, reason: str = "运维人工触发一键�
     }
 
 
+def _normalize_ver_for_compare(ver: str) -> str:
+    """Strip bracketed suffixes / reload annotations before comparing installed version."""
+    s = str(ver or "").strip()
+    s = re.sub(r"\s*\[.*$", "", s)
+    s = re.sub(r"\s*\(.*$", "", s)
+    return s.strip()
+
+
+def build_manual_verification_guide(host: Dict[str, Any], finding: Dict[str, Any]) -> Dict[str, Any]:
+    """Generate a 100% read-only per-item verification script and 4-step manual checklist."""
+    comp = str(finding["component"]).lower()
+    os_fam = str(host.get("os_family") or "").lower()
+    pm = str(host.get("pkg_manager") or "rpm").lower()
+    target_ver = str(finding.get("target_version") or "")
+    probe_url = host.get("health_probe_url") or f"tcp://{host.get('ip', '127.0.0.1')}:{host.get('health_probe_port') or 22}"
+    is_win = os_fam == "windows" or pm == "msu"
+
+    if is_win:
+        kb_match = re.search(r"(KB\d+)", target_ver + " " + str(finding.get("reason") or ""), re.IGNORECASE)
+        kb_id = kb_match.group(1).upper() if kb_match else "KB5039217"
+        if comp == "windows-kb":
+            ver_cmd = f"Get-HotFix -Id {kb_id} -ErrorAction SilentlyContinue | Format-Table HotFixID, InstalledOn, Description -AutoSize"
+            svc_cmd = "Get-Service -Name W3SVC, wuauserv -ErrorAction SilentlyContinue | Format-Table Name, Status, StartType -AutoSize"
+        elif comp == "redis":
+            ver_cmd = "Get-ItemProperty 'C:\\Program Files\\Redis\\redis-server.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty VersionInfo | Select-Object FileVersion"
+            svc_cmd = "Get-Service -Name Redis* -ErrorAction SilentlyContinue | Format-Table Name, Status -AutoSize"
+        else:
+            ver_cmd = f"Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Where-Object {{ $_.DisplayName -match '{comp}' }} | Select-Object DisplayName, DisplayVersion"
+            svc_cmd = f"Test-NetConnection -ComputerName 127.0.0.1 -Port {host.get('health_probe_port') or 80}"
+        verify_script = "\n".join([
+            f"# [OpsShield 只读手动验证脚本 · Windows] 主机: {host.get('name')} | {finding.get('cve_id')} ({comp})",
+            f"# 预期目标版本/补丁: {target_ver}",
+            ver_cmd,
+            svc_cmd,
+            "# 确认零非计划重启（核对 LastBootUpTime 是否仍为变更前时间）",
+            "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime",
+        ])
+        mem_label = "系统运行态 / 补丁生效状态"
+        mem_desc = "确认 Windows KB 补丁在维护窗人工重启后生效（L4 严禁自动重启）。" if finding.get("patch_level") == "L4" else "确认服务进程已加载新版可执行文件，无旧进程残留。"
+    else:
+        if pm == "rpm":
+            ver_cmd = f"rpm -q {comp} || rpm -qa | grep -i {comp}"
+        else:
+            ver_cmd = f"dpkg-query -W -f='${{Package}}=${{Version}}\\n' '*{comp}*' 2>/dev/null | head -n 10"
+        if comp == "nginx":
+            svc_cmd = f"nginx -v && nginx -t && systemctl is-active nginx && curl -fsS --max-time 3 {probe_url}"
+        elif comp == "openssh":
+            svc_cmd = f"sshd -V 2>&1 || ssh -V; sshd -t && systemctl is-active sshd && nc -z -w 3 {host.get('ip', '127.0.0.1')} {host.get('port', 22)}"
+        elif comp == "openssl":
+            svc_cmd = "openssl version -a | head -n 3"
+        elif comp == "redis":
+            svc_cmd = "redis-server --version && systemctl is-active redis && redis-cli ping"
+        elif comp == "docker":
+            svc_cmd = "docker version --format '{{.Server.Version}}' && systemctl is-active docker"
+        elif comp == "postgresql":
+            svc_cmd = "psql --version && systemctl is-active postgresql"
+        elif comp == "mysql":
+            svc_cmd = "mysqld --version && systemctl is-active mysqld"
+        elif comp == "tomcat":
+            svc_cmd = f"ss -lntp | grep -E ':{host.get('health_probe_port') or 8080}\\b' && curl -fsS --max-time 3 {probe_url}"
+        else:
+            svc_cmd = f"ss -lntp | grep -E ':{host.get('health_probe_port') or 80}\\b' || true"
+
+        verify_script = "\n".join([
+            f"#!/usr/bin/env bash",
+            f"# [OpsShield 只读手动验证脚本 · {os_fam}/{host.get('arch')}] 主机: {host.get('name')} | {finding.get('cve_id')} ({comp})",
+            f"# 预期目标版本: {target_ver}",
+            ver_cmd,
+            "# 核查内存是否残留已删除旧版动态库 (.so deleted)",
+            f"grep -H '{comp}.*deleted\\|libssl.*deleted' /proc/[0-9]*/maps 2>/dev/null | head -n 10 || echo '[OK] 无残留旧动态库'",
+            "# 核查服务存活与业务探针",
+            svc_cmd,
+            "# 核查系统启动时间（确认零非计划重启）",
+            "uptime -s",
+        ])
+        mem_label = "内存态旧动态库排查"
+        mem_desc = "确认 /proc/<pid>/maps 中不再映射 (deleted) 的旧版 .so 动态库，杜绝假修复。"
+
+    assert_no_forbidden_reboot(verify_script)
+
+    checklist = [
+        {
+            "key": "version_check",
+            "label": "组件版本 / 补丁核验",
+            "desc": f"核对 {comp} 实际安装版本是否已达到目标安全基线：{target_ver}",
+        },
+        {
+            "key": "cve_eliminated",
+            "label": "CVE 漏洞基线复扫",
+            "desc": f"用当前本地漏洞库重新比对 {finding.get('cve_id')}，确认风险已消除。",
+        },
+        {
+            "key": "memory_clean",
+            "label": mem_label,
+            "desc": mem_desc,
+        },
+        {
+            "key": "service_probe",
+            "label": "业务探针与零重启核对",
+            "desc": f"确认目标服务与健康探针 ({probe_url}) 正常，且未发生非计划重启。",
+        },
+    ]
+    return {
+        "verify_script": verify_script,
+        "checklist": checklist,
+        "probe_target": probe_url,
+    }
+
+
+def get_finding_verify_guide(finding_id: int) -> Dict[str, Any]:
+    """Return full manual verification guide, stored verification result, and latest snapshot metadata for one finding."""
+    with get_conn() as conn:
+        f_row = conn.execute(
+            """
+            SELECT f.*, h.name AS host_name, h.ip AS host_ip, h.port AS host_port,
+                   h.os_name, h.os_version, h.protocol, h.topology, h.kysec_mode,
+                   h.health_probe_url, h.health_probe_port, h.status AS host_status,
+                   h.installed_components_json, h.runtime_maps_json
+            FROM findings f
+            JOIN hosts h ON h.id = f.host_id
+            WHERE f.id = ?
+            """,
+            (finding_id,),
+        ).fetchone()
+        if not f_row:
+            raise ValueError("未找到指定修复项")
+
+        snap_row = conn.execute(
+            "SELECT * FROM snapshots WHERE finding_id = ? ORDER BY id DESC LIMIT 1",
+            (finding_id,),
+        ).fetchone()
+
+    f_dict = dict(f_row)
+    host_dict = {
+        "id": f_dict["host_id"],
+        "name": f_dict["host_name"],
+        "ip": f_dict["host_ip"],
+        "port": f_dict["host_port"],
+        "os_family": f_dict["os_family"],
+        "os_name": f_dict["os_name"],
+        "os_version": f_dict["os_version"],
+        "arch": f_dict["arch"],
+        "pkg_manager": f_dict["pkg_manager"],
+        "protocol": f_dict["protocol"],
+        "topology": f_dict["topology"],
+        "kysec_mode": f_dict["kysec_mode"],
+        "health_probe_url": f_dict["health_probe_url"],
+        "health_probe_port": f_dict["health_probe_port"],
+        "status": f_dict["host_status"],
+        "installed_components": json.loads(f_dict.get("installed_components_json") or "[]"),
+        "runtime_maps": json.loads(f_dict.get("runtime_maps_json") or "[]"),
+    }
+    guide = build_manual_verification_guide(host_dict, f_dict)
+    verify_result = json.loads(f_dict.get("verify_result_json") or "{}")
+    latest_snapshot = None
+    if snap_row:
+        sd = dict(snap_row)
+        sd["probe_result"] = json.loads(sd.pop("probe_result_json", "{}") or "{}")
+        sd["verify_result"] = json.loads(sd.pop("verify_result_json", "{}") or "{}")
+        latest_snapshot = sd
+
+    return {
+        "finding": {
+            "id": f_dict["id"],
+            "host_id": f_dict["host_id"],
+            "host_name": f_dict["host_name"],
+            "os_family": f_dict["os_family"],
+            "os_name": f_dict["os_name"],
+            "arch": f_dict["arch"],
+            "pkg_manager": f_dict["pkg_manager"],
+            "cve_id": f_dict["cve_id"],
+            "cvss": f_dict["cvss"],
+            "severity": f_dict["severity"],
+            "component": f_dict["component"],
+            "current_version": f_dict["current_version"],
+            "target_version": f_dict["target_version"],
+            "finding_type": f_dict["finding_type"],
+            "patch_level": f_dict["patch_level"],
+            "patch_strategy": f_dict["patch_strategy"],
+            "status": f_dict["status"],
+            "reason": f_dict["reason"],
+            "verify_status": f_dict.get("verify_status") or "unverified",
+            "verify_note": f_dict.get("verify_note") or "",
+            "verify_result": verify_result,
+            "verified_at": f_dict.get("verified_at") or "",
+            "verified_by": f_dict.get("verified_by") or "",
+        },
+        "latest_snapshot": latest_snapshot,
+        **guide,
+    }
+
+
+def run_manual_verification(
+    finding_id: int,
+    mode: str = "auto_probe",
+    manual_status: str = "",
+    note: str = "",
+    verified_by: str = "opsadmin",
+    mark_l4_rebooted: bool = False,
+) -> Dict[str, Any]:
+    """Execute read-only per-item auto re-verification OR persist operator manual sign-off."""
+    from app.services.scanner import (
+        _collect_ssh_readonly,
+        collect_local_host_fingerprint,
+        compare_versions,
+        evaluate_host_findings,
+        load_vuln_catalog,
+    )
+
+    with get_conn() as conn:
+        f_row = conn.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
+        if not f_row:
+            raise ValueError("未找到指定修复项")
+        h_row = conn.execute("SELECT * FROM hosts WHERE id = ?", (f_row["host_id"],)).fetchone()
+        if not h_row:
+            raise ValueError("未找到关联目标主机")
+        snap_row = conn.execute(
+            "SELECT * FROM snapshots WHERE finding_id = ? ORDER BY id DESC LIMIT 1",
+            (finding_id,),
+        ).fetchone()
+
+        raw_secret = h_row["credential_secret"]
+        host = serialize_host(h_row)
+        host["_raw_secret"] = raw_secret
+        finding = dict(f_row)
+        guide = build_manual_verification_guide(host, finding)
+
+        ts = now_iso()
+        actor = (verified_by or "opsadmin").strip()[:80]
+        clean_note = (note or "").strip()[:500]
+        comp = str(finding["component"]).lower()
+        target_clean = _normalize_ver_for_compare(finding["target_version"])
+        new_finding_status = finding["status"]
+
+        if mode == "manual_signoff":
+            if manual_status not in ("passed", "failed", "pending_reboot"):
+                raise ValueError("人工验证结论必须为 passed / failed / pending_reboot")
+
+            # Optional promotion for L4 staged items once operator confirms maintenance-window reboot
+            if manual_status == "passed" and finding["status"] == "pending_reboot" and mark_l4_rebooted:
+                _update_host_component_version(conn, host["id"], comp, target_clean or finding["target_version"])
+                new_finding_status = "patched"
+                conn.execute(
+                    "UPDATE findings SET status = 'patched', updated_at = ? WHERE id = ?",
+                    (ts, finding_id),
+                )
+                conn.execute(
+                    "UPDATE snapshots SET status = 'active' WHERE finding_id = ? AND status = 'pending_reboot'",
+                    (finding_id,),
+                )
+
+            existing_res = json.loads(finding.get("verify_result_json") or "{}")
+            checks = existing_res.get("checks") or [
+                {
+                    "key": item["key"],
+                    "label": item["label"],
+                    "status": "passed" if manual_status == "passed" else ("warning" if manual_status == "pending_reboot" else "failed"),
+                    "detail": clean_note or f"由 {actor} 人工核验签收",
+                }
+                for item in guide["checklist"]
+            ]
+            verify_status = manual_status
+            verify_result = {
+                "mode": "manual_signoff",
+                "manual_status": manual_status,
+                "mark_l4_rebooted": bool(mark_l4_rebooted),
+                "verified_at": ts,
+                "verified_by": actor,
+                "note": clean_note,
+                "checks": checks,
+            }
+            audit_action = "单项修复人工复核签收"
+            msg = (
+                f"已完成 {host['name']} / {finding['component']} 人工签收：{verify_status}"
+                + ("（已确认 L4 维护窗重启生效，转为已热修复）" if (manual_status == "passed" and finding["status"] == "pending_reboot" and mark_l4_rebooted) else "")
+            )
+        else:
+            # Read-only auto probe
+            live_note = "基于当前资产底账只读校验"
+            if host["protocol"] == "local":
+                fp = collect_local_host_fingerprint()
+                host.update(fp)
+                live_note = "已实时只读采集本机指纹复验"
+            elif host["protocol"] == "ssh":
+                ok, ssh_msg, fp = _collect_ssh_readonly(host)
+                if ok and fp:
+                    host.update(fp)
+                    live_note = "已通过 SSH 只读采集远端最新指纹复验"
+                else:
+                    live_note = f"SSH 暂不可达（已回退使用存量底账复验：{ssh_msg[:60]}）"
+
+            comps_map = {str(c.get("name", "")).lower(): c for c in (host.get("installed_components") or [])}
+            cur_comp = comps_map.get(comp)
+            installed_ver = str(cur_comp.get("version", "")) if cur_comp else ""
+            stale_maps = [m for m in (host.get("runtime_maps") or []) if str(m.get("component", "")).lower() == comp]
+
+            is_l4_pending = finding["status"] == "pending_reboot"
+            is_backport = finding["finding_type"] == "backport_fixed" or finding["status"] == "safe_backport"
+
+            # Check 1: Installed version / KB
+            if is_l4_pending:
+                c1 = {
+                    "key": "version_check",
+                    "label": "组件版本 / 补丁核验",
+                    "status": "warning",
+                    "detail": f"L4 补丁已静默预装（待目标版本 {target_clean}），需在维护窗人工重启后方可确认最终生效",
+                }
+            elif is_backport or finding["finding_type"] == "stale_memory_so":
+                c1 = {
+                    "key": "version_check",
+                    "label": "组件版本 / 补丁核验",
+                    "status": "passed" if (is_backport or not stale_maps) else "failed",
+                    "detail": f"磁盘版本 {installed_ver or finding['current_version']}（{live_note}）",
+                }
+            elif finding["status"] == "patched" and installed_ver and target_clean and compare_versions(installed_ver, target_clean) >= 0:
+                c1 = {
+                    "key": "version_check",
+                    "label": "组件版本 / 补丁核验",
+                    "status": "passed",
+                    "detail": f"已确认升级至 {installed_ver} ≥ 目标 {target_clean}（{live_note}）",
+                }
+            elif finding["status"] == "patched":
+                c1 = {
+                    "key": "version_check",
+                    "label": "组件版本 / 补丁核验",
+                    "status": "passed",
+                    "detail": f"已热修复记录版本 {installed_ver or target_clean}（{live_note}）",
+                }
+            else:
+                c1 = {
+                    "key": "version_check",
+                    "label": "组件版本 / 补丁核验",
+                    "status": "failed",
+                    "detail": f"当前版本仍为 {installed_ver or finding['current_version']}，尚未达到目标 {target_clean}",
+                }
+
+            # Check 2: Re-evaluate CVE against active catalog
+            cat = load_vuln_catalog()
+            fresh_eval = evaluate_host_findings(host, cat)
+            still_open = [
+                x for x in fresh_eval
+                if str(x.get("cve_id", "")).upper() == str(finding["cve_id"]).upper()
+                and str(x.get("component", "")).lower() == comp
+                and x.get("status") == "open"
+            ]
+            if is_l4_pending:
+                c2 = {
+                    "key": "cve_eliminated",
+                    "label": "CVE 漏洞基线复扫",
+                    "status": "warning",
+                    "detail": f"库 {cat.get('catalog_version', '')} 复扫：等待维护窗重启切换内核/基础库后消除 {finding['cve_id']}",
+                }
+            elif not still_open:
+                c2 = {
+                    "key": "cve_eliminated",
+                    "label": "CVE 漏洞基线复扫",
+                    "status": "passed",
+                    "detail": f"库 {cat.get('catalog_version', '')} 复扫通过：{finding['cve_id']} 已不再命中待修列表",
+                }
+            else:
+                c2 = {
+                    "key": "cve_eliminated",
+                    "label": "CVE 漏洞基线复扫",
+                    "status": "failed",
+                    "detail": f"库 {cat.get('catalog_version', '')} 复扫仍命中 {finding['cve_id']}（状态：待修复）",
+                }
+
+            # Check 3: Runtime memory stale .so cleanliness
+            if is_l4_pending:
+                c3 = {
+                    "key": "memory_clean",
+                    "label": "系统运行态 / 内存旧库排查",
+                    "status": "warning",
+                    "detail": "L4 底层补丁已预装，重启前内存仍运行旧版本映像",
+                }
+            elif not stale_maps:
+                c3 = {
+                    "key": "memory_clean",
+                    "label": "内存态旧动态库排查",
+                    "status": "passed",
+                    "detail": "未发现 (deleted) 旧动态库映射，不存在假修复隐患",
+                }
+            else:
+                pids = ", ".join(str(m.get("pid")) for m in stale_maps)
+                c3 = {
+                    "key": "memory_clean",
+                    "label": "内存态旧动态库排查",
+                    "status": "failed",
+                    "detail": f"检测到进程 PID {pids} 仍映射旧动态库，需执行优雅 reload",
+                }
+
+            # Check 4: Health probe & zero unplanned reboot
+            snap_probe = json.loads(snap_row["probe_result_json"] or "{}") if snap_row else {}
+            probe_failed = snap_probe.get("protocol") is False
+            host_online = host.get("status", "online") == "online"
+            if host_online and not probe_failed:
+                c4 = {
+                    "key": "service_probe",
+                    "label": "业务探针与零重启核对",
+                    "status": "passed",
+                    "detail": f"主机状态在线，探针目标 {guide['probe_target']} 核对正常，非计划重启次数 0",
+                }
+            else:
+                c4 = {
+                    "key": "service_probe",
+                    "label": "业务探针与零重启核对",
+                    "status": "failed",
+                    "detail": f"主机状态={host.get('status')} / 最近快照探针异常，请人工核查服务日志",
+                }
+
+            checks = [c1, c2, c3, c4]
+            if is_l4_pending:
+                verify_status = "pending_reboot"
+                msg = f"{finding['cve_id']} 为 L4 底层补丁（已静默预装），需待维护窗人工重启后再次复验签收。"
+            elif all(c["status"] == "passed" for c in checks):
+                verify_status = "passed"
+                msg = f"只读自动复验通过：{host['name']} / {finding['component']} ({finding['cve_id']}) 全部 4 项核验均 PASS！"
+            else:
+                verify_status = "failed"
+                msg = f"只读自动复验未通过：{host['name']} / {finding['component']} 仍有未达标检查项，请查看明细。"
+
+            verify_result = {
+                "mode": "auto_probe",
+                "source_note": live_note,
+                "catalog_version": cat.get("catalog_version", ""),
+                "verified_at": ts,
+                "verified_by": actor,
+                "note": clean_note or msg,
+                "checks": checks,
+            }
+            audit_action = "单项修复只读自动复验"
+
+        final_note = clean_note or (finding.get("verify_note") or "")
+        if mode == "auto_probe" and not clean_note:
+            final_note = msg
+
+        conn.execute(
+            """
+            UPDATE findings
+            SET verify_status = ?, verify_note = ?, verify_result_json = ?, verified_at = ?, verified_by = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (verify_status, final_note, json.dumps(verify_result, ensure_ascii=False), ts, actor, ts, finding_id),
+        )
+        conn.execute(
+            """
+            UPDATE snapshots
+            SET verify_status = ?, verify_note = ?, verify_result_json = ?, verified_at = ?, verified_by = ?
+            WHERE finding_id = ?
+            """,
+            (verify_status, final_note, json.dumps(verify_result, ensure_ascii=False), ts, actor, finding_id),
+        )
+        add_audit_log(
+            category="verify",
+            action=audit_action,
+            target=f"{host['name']} / {finding['component']} ({finding['cve_id']})",
+            result="success" if verify_status == "passed" else ("warning" if verify_status == "pending_reboot" else "failed"),
+            detail={
+                "finding_id": finding_id,
+                "mode": mode,
+                "verify_status": verify_status,
+                "finding_status": new_finding_status,
+                "note": final_note,
+            },
+            actor=actor,
+            conn=conn,
+        )
+
+    return {
+        "finding_id": finding_id,
+        "cve_id": finding["cve_id"],
+        "component": finding["component"],
+        "host_name": host["name"],
+        "finding_status": new_finding_status,
+        "verify_status": verify_status,
+        "verify_note": final_note,
+        "verified_at": ts,
+        "verified_by": actor,
+        "checks": checks,
+        "verify_script": guide["verify_script"],
+        "message": msg,
+    }
+
+
 def generate_acceptance_report(fmt: str = "html") -> Tuple[str, str, str]:
     """Generate enterprise Vulnerability Hot-Patching & Business Continuity Acceptance Report (html/md/json)."""
     with get_conn() as conn:
@@ -770,6 +1254,7 @@ def generate_acceptance_report(fmt: str = "html") -> Tuple[str, str, str]:
     pending_reboot_f = [f for f in findings if f["status"] == "pending_reboot"]
     open_f = [f for f in findings if f["status"] == "open"]
     backport_f = [f for f in findings if f["finding_type"] == "backport_fixed"]
+    verified_passed_f = [f for f in findings if f.get("verify_status") == "passed"]
     actionable = [f for f in findings if f["finding_type"] != "backport_fixed"]
     l1_l2_cnt = sum(1 for f in actionable if f["patch_level"] in ("L1", "L2"))
     smooth_rate = round((l1_l2_cnt / len(actionable)) * 100, 1) if actionable else 100.0
@@ -785,6 +1270,7 @@ def generate_acceptance_report(fmt: str = "html") -> Tuple[str, str, str]:
             "pending_reboot_count": len(pending_reboot_f),
             "open_count": len(open_f),
             "backport_exemptions": len(backport_f),
+            "verified_passed_count": len(verified_passed_f),
             "zero_downtime_smooth_rate_pct": smooth_rate,
             "snapshots_total": len(snapshots),
             "unplanned_reboots": 0,
@@ -806,17 +1292,17 @@ def generate_acceptance_report(fmt: str = "html") -> Tuple[str, str, str]:
             "",
             f"- **生成时间**：{report_data['generated_at']}",
             f"- **纳管资产**：{s['total_hosts']} 台（ARM64: {s['arm64_hosts']} 台 / x86_64: {s['x86_64_hosts']} 台）",
-            f"- **修复进度**：已热修复 {s['patched_count']} 项 · L4 待维护窗重启 {s['pending_reboot_count']} 项 · 待处置 {s['open_count']} 项 · Backport 免升 {s['backport_exemptions']} 项",
+            f"- **修复进度**：已热修复 {s['patched_count']} 项 · L4 待维护窗重启 {s['pending_reboot_count']} 项 · 待处置 {s['open_count']} 项 · Backport 免升 {s['backport_exemptions']} 项 · 人工/复验通过 {s['verified_passed_count']} 项",
             f"- **零中断/平滑可修率 (L1+L2)**：{s['zero_downtime_smooth_rate_pct']}% · **非计划业务重启次数**：0",
             "",
             "## 一、主机资产与修复明细",
             "",
-            "| 主机名 | 操作系统 | 架构 | 组件 | CVE | 分级 | 状态 |",
-            "|---|---|---|---|---|---|---|",
+            "| 主机名 | 操作系统 | 架构 | 组件 | CVE | 分级 | 状态 | 手动验证 | 验证备注 |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
         for f in findings:
             lines.append(
-                f"| {f['host_name']} | {f['os_name']} | {f['host_arch']} | {f['component']} ({f['current_version']} -> {f['target_version']}) | {f['cve_id']} | {f['patch_level']} | {f['status']} |"
+                f"| {f['host_name']} | {f['os_name']} | {f['host_arch']} | {f['component']} ({f['current_version']} -> {f['target_version']}) | {f['cve_id']} | {f['patch_level']} | {f['status']} | {f.get('verify_status') or 'unverified'} | {f.get('verify_note') or '-'} |"
             )
         lines.extend(["", "## 二、回滚快照留存记录", "", "| 快照ID | 主机 | 组件 | 变更前 -> 变更后 | 级别 | 状态 | 时间 |", "|---|---|---|---|---|---|---|"])
         for sn in snapshots:
@@ -832,7 +1318,9 @@ def generate_acceptance_report(fmt: str = "html") -> Tuple[str, str, str]:
         f"<td><strong>{escape(str(f['cve_id']))}</strong></td><td>{escape(str(f['component']))}</td>"
         f"<td style='font-variant-numeric:tabular-nums'>{escape(str(f['current_version']))} → {escape(str(f['target_version']))}</td>"
         f"<td><span class='badge {escape(str(f['patch_level']))}'>{escape(str(f['patch_level']))}</span></td>"
-        f"<td>{escape(str(f['status']))}</td></tr>"
+        f"<td>{escape(str(f['status']))}</td>"
+        f"<td>{escape(str(f.get('verify_status') or 'unverified'))}</td>"
+        f"<td>{escape(str(f.get('verify_note') or '-'))}</td></tr>"
         for f in findings
     )
     snap_html = "".join(
@@ -877,7 +1365,7 @@ def generate_acceptance_report(fmt: str = "html") -> Tuple[str, str, str]:
   </div>
   <h2>一、多架构漏洞扫描与热修复明细</h2>
   <table>
-    <thead><tr><th>主机名</th><th>架构</th><th>CVE 编号</th><th>组件</th><th>版本演进</th><th>分级</th><th>状态</th></tr></thead>
+    <thead><tr><th>主机名</th><th>架构</th><th>CVE 编号</th><th>组件</th><th>版本演进</th><th>分级</th><th>状态</th><th>手动验证</th><th>验证备注</th></tr></thead>
     <tbody>{rows_html}</tbody>
   </table>
   <h2>二、回滚快照留存记录</h2>

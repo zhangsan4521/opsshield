@@ -89,6 +89,14 @@ class RollbackRequest(BaseModel):
     reason: str = Field(default="运维人工触发一键回滚")
 
 
+class ManualVerifyRequest(BaseModel):
+    mode: str = Field(default="auto_probe", pattern="^(auto_probe|manual_signoff)$")
+    manual_status: str = Field(default="", pattern="^(|passed|failed|pending_reboot)$")
+    note: str = Field(default="", max_length=500)
+    verified_by: str = Field(default="opsadmin", max_length=80)
+    mark_l4_rebooted: bool = False
+
+
 class IntelSyncRequest(BaseModel):
     max_per_component: int = Field(default=4, ge=1, le=15)
 
@@ -115,4 +123,25 @@ class BuildAllInOneRequest(BaseModel):
     sync_public_first: bool = False
     verify_online: bool = True
     deliver_to_offline_repo: bool = True
+
+
+class CopilotQueryRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=600)
+    use_llm: bool = True
+    host_id: Optional[int] = None
+
+
+class LlmConfigUpdate(BaseModel):
+    enabled: bool = False
+    provider: str = Field(default="ollama", pattern="^(ollama|openai_compatible)$")
+    endpoint_url: str = Field(default="http://127.0.0.1:11434/api/chat", max_length=300)
+    model: str = Field(default="qwen2.5:7b", max_length=120)
+    api_key: Optional[str] = None
+    timeout_sec: int = Field(default=6, ge=2, le=30)
+
+
+class WaveExecuteRequest(BaseModel):
+    mode: str = Field(default="dry_run", pattern="^(dry_run|canary|batch)$")
+    bundle_id: Optional[int] = None
+    simulate_probe_failure: bool = False
 

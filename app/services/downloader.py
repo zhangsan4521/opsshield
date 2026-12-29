@@ -452,21 +452,58 @@ def import_uploaded_artifact(
     lower = filename.lower()
 
     if lower.endswith(".zip"):
-        # Try verifying as an OpsShield standard bundle first
+        # Try verifying as an OpsShield standard/all-in-one bundle first
         try:
             with zipfile.ZipFile(io.BytesIO(content), "r") as zf:
-                names = zf.namelist()
-                if "manifest.json" in names:
-                    manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                # Normalize Windows backslash separators so re-zipped archives work reliably
+                norm_map: Dict[str, str] = {}
+                for raw_name in zf.namelist():
+                    norm = raw_name.replace("\\", "/").lstrip("./")
+                    if norm and not norm.endswith("/"):
+                        norm_map[norm] = raw_name
+
+                manifest_norm: Optional[str] = None
+                prefix = ""
+                if "manifest.json" in norm_map:
+                    manifest_norm = "manifest.json"
+                    prefix = ""
+                else:
+                    # Support single top-level directory prefix (e.g. extracted & re-zipped bundle)
+                    nested_candidates = [k for k in norm_map if k.count("/") == 1 and k.endswith("/manifest.json")]
+                    if len(nested_candidates) == 1:
+                        manifest_norm = nested_candidates[0]
+                        prefix = manifest_norm[: -len("manifest.json")]
+
+                def _resolve_zip_entry(rel_path: str) -> Optional[str]:
+                    norm_rel = rel_path.replace("\\", "/").lstrip("./")
+                    if prefix and f"{prefix}{norm_rel}" in norm_map:
+                        return norm_map[f"{prefix}{norm_rel}"]
+                    if norm_rel in norm_map:
+                        return norm_map[norm_rel]
+                    return None
+
+                if manifest_norm is None:
+                    # Avoid silently wrapping broken/incomplete OpsShield bundles as single binary packages
+                    looks_like_bundle = (
+                        any(tok in lower for tok in ("opsshield", "allinone", "all_in_one", "bundle"))
+                        or any(k.endswith("SHA256SUMS") or "vuln_db/" in k for k in norm_map)
+                    )
+                    if looks_like_bundle:
+                        raise ValueError(
+                            "上传的 .zip 离线包缺少 manifest.json，请上传从「联网备包工坊」导出的完整 .zip 离线总包（不要单独压缩子目录）"
+                        )
+                else:
+                    manifest = json.loads(zf.read(norm_map[manifest_norm]).decode("utf-8"))
                     # Verify every package SHA256 inside the zip!
                     verified_files = 0
                     for pkg in manifest.get("packages", []):
                         bpath = pkg.get("bundle_path")
                         expected_sha = pkg.get("sha256")
                         if bpath and expected_sha:
-                            if bpath not in names:
+                            entry_name = _resolve_zip_entry(bpath)
+                            if not entry_name:
                                 raise ValueError(f"离线包校验失败：缺少文件 {bpath}")
-                            actual_sha = hashlib.sha256(zf.read(bpath)).hexdigest()
+                            actual_sha = hashlib.sha256(zf.read(entry_name)).hexdigest()
                             if actual_sha != expected_sha:
                                 raise ValueError(f"离线包 SHA256 验签不通过：{bpath}")
                             verified_files += 1
@@ -482,9 +519,10 @@ def import_uploaded_artifact(
                         from app.services.scanner import reevaluate_stored_hosts
 
                         vdb_rel = manifest.get("vulndb_path") or "vuln_db/opsshield_vulndb.json"
-                        if vdb_rel not in names:
+                        vdb_entry = _resolve_zip_entry(vdb_rel)
+                        if not vdb_entry:
                             raise ValueError(f"二合一总包校验失败：缺少内嵌离线漏洞库 {vdb_rel}")
-                        vdb_bytes = zf.read(vdb_rel)
+                        vdb_bytes = zf.read(vdb_entry)
                         expected_vdb_file_sha = (manifest.get("vulndb_file_sha256") or "").strip().lower()
                         if expected_vdb_file_sha and hashlib.sha256(vdb_bytes).hexdigest().lower() != expected_vdb_file_sha:
                             raise ValueError("二合一总包内嵌离线漏洞库文件 SHA256 验签不通过")

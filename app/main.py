@@ -12,14 +12,18 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.paths import get_resource_root
 from app.database import add_audit_log, get_conn, init_db, now_iso, redact_dict, serialize_host
 from app.schemas import (
     BuildAllInOneRequest,
     BuildBundleRequest,
+    CopilotQueryRequest,
     HostCreate,
     HostUpdate,
     IntelSyncRequest,
+    LlmConfigUpdate,
     ManifestExportRequest,
+    ManualVerifyRequest,
     PatchPlanRequest,
     ReevaluateRequest,
     ResolvePackageItem,
@@ -27,6 +31,7 @@ from app.schemas import (
     SbomCollideRequest,
     SbomExportRequest,
     ScanRequest,
+    WaveExecuteRequest,
 )
 from app.services.downloader import (
     build_all_in_one_bundle,
@@ -38,8 +43,17 @@ from app.services.downloader import (
 from app.services.intel_sync import (
     export_vulndb_package,
     get_intel_status,
+    list_public_cves,
     sync_public_intel,
     verify_and_merge_vulndb_package,
+)
+from app.services.intelligence import (
+    get_llm_config,
+    get_mission_overview,
+    get_waves_overview,
+    query_copilot,
+    save_llm_config,
+    simulate_blast_radius,
 )
 from app.services.manifest import (
     collide_sbom_with_catalog,
@@ -52,7 +66,9 @@ from app.services.patcher import (
     SecurityPolicyError,
     execute_patch_orchestration,
     generate_acceptance_report,
+    get_finding_verify_guide,
     rollback_snapshot,
+    run_manual_verification,
 )
 from app.services.scanner import (
     load_vuln_catalog,
@@ -62,7 +78,7 @@ from app.services.scanner import (
     test_host_connection,
 )
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = get_resource_root() / "app" / "static"
 
 
 @asynccontextmanager
@@ -303,7 +319,7 @@ def api_create_host(payload: HostCreate):
                     payload.topology,
                     payload.health_probe_url,
                     payload.health_probe_port,
-                    payload.username,
+                    payload.username.strip(),
                     payload.auth_type,
                     payload.credential_secret,
                     payload.kysec_mode,
@@ -334,6 +350,10 @@ def api_create_host(payload: HostCreate):
 @app.put("/api/hosts/{host_id}")
 def api_update_host(host_id: int, payload: HostUpdate):
     updates = payload.model_dump(exclude_none=True)
+    if "ip" in updates:
+        updates["ip"] = str(updates["ip"]).strip()
+    if "username" in updates:
+        updates["username"] = str(updates["username"]).strip()
     if "credential_secret" in updates and updates["credential_secret"] in ("", "******"):
         updates.pop("credential_secret")
     if not updates:
@@ -436,10 +456,38 @@ def api_list_findings(
         d = dict(r)
         d["memory_pids"] = json.loads(d.pop("memory_pids_json", "[]") or "[]")
         d["references"] = json.loads(d.pop("references_json", "[]") or "[]")
+        d["verify_result"] = json.loads(d.pop("verify_result_json", "{}") or "{}")
+        d["verify_status"] = d.get("verify_status") or "unverified"
+        d["verify_note"] = d.get("verify_note") or ""
+        d["verified_at"] = d.get("verified_at") or ""
+        d["verified_by"] = d.get("verified_by") or ""
         d["kev_exploited"] = bool(d.get("kev_exploited"))
         d["is_newly_discovered"] = bool(d.get("is_newly_discovered"))
         items.append(d)
     return {"findings": items, "total": len(items)}
+
+
+@app.get("/api/findings/{finding_id}/verify-guide")
+def api_finding_verify_guide(finding_id: int):
+    try:
+        return get_finding_verify_guide(finding_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/findings/{finding_id}/verify")
+def api_verify_finding(finding_id: int, payload: ManualVerifyRequest):
+    try:
+        return run_manual_verification(
+            finding_id=finding_id,
+            mode=payload.mode,
+            manual_status=payload.manual_status,
+            note=payload.note,
+            verified_by=payload.verified_by,
+            mark_l4_rebooted=payload.mark_l4_rebooted,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/scan/history")
@@ -462,7 +510,32 @@ def api_get_catalog():
 @app.post("/api/catalog/import")
 async def api_import_catalog(file: UploadFile = File(...)):
     raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="上传的漏洞库文件为空")
+    fname = file.filename or "upload.json"
+    is_zip = fname.lower().endswith(".zip") or raw[:4] == b"PK\x03\x04"
     try:
+        if is_zip:
+            up_res = import_uploaded_artifact(filename=fname, content=raw)
+            if up_res.get("bundle_type") != "all_in_one":
+                raise HTTPException(
+                    status_code=400,
+                    detail="该 .zip 仅为纯补丁包（不含离线漏洞库），请在「离线平滑热修复」页面导入，或上传方案二《二合一离线总包》",
+                )
+            vdb_meta = up_res.get("vulndb_update") or {}
+            return {
+                "ok": True,
+                **up_res,
+                "catalog_version": vdb_meta.get("new_version", ""),
+                "previous_version": vdb_meta.get("previous_version", ""),
+                "new_version": vdb_meta.get("new_version", ""),
+                "advisories_count": vdb_meta.get("total_rules", 0),
+                "total_rules": vdb_meta.get("total_rules", 0),
+                "added_count": vdb_meta.get("added_count", 0),
+                "updated_count": vdb_meta.get("updated_count", 0),
+                "kev_count": vdb_meta.get("kev_count", 0),
+                "sha256_verified": True,
+            }
         data = json.loads(raw.decode("utf-8"))
         merged = verify_and_merge_vulndb_package(data, source_label="catalog_import")
         reeval = reevaluate_stored_hosts(discovered_via="vulndb_import")
@@ -477,6 +550,8 @@ async def api_import_catalog(file: UploadFile = File(...)):
             "sha256_verified": merged["sha256_verified"],
             "reeval_report": reeval,
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"导入漏洞库失败: {exc}")
 
@@ -487,6 +562,23 @@ async def api_import_catalog(file: UploadFile = File(...)):
 @app.get("/api/intel/status")
 def api_intel_status():
     return get_intel_status()
+
+
+@app.get("/api/intel/cves")
+def api_intel_cves(
+    q: str = "",
+    source: str = "",
+    component: str = "",
+    severity: str = "",
+    kev_only: bool = False,
+):
+    return list_public_cves(
+        q=q,
+        source=source,
+        component=component,
+        severity=severity,
+        kev_only=kev_only,
+    )
 
 
 @app.post("/api/intel/sync")
@@ -508,11 +600,33 @@ def api_export_vulndb():
 
 @app.post("/api/intel/vulndb/import")
 async def api_import_vulndb_and_reeval(file: UploadFile = File(...)):
-    """Plan 1 closed loop: verify SHA256 -> merge offline vulndb -> instant in-memory re-eval without SSH/WinRM."""
+    """Plan 1 closed loop (also transparently accepts Plan 2 all_in_one .zip): verify SHA256 -> merge vulndb -> instant re-eval."""
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="上传的离线漏洞库文件为空")
+    fname = file.filename or "upload.json"
+    is_zip = fname.lower().endswith(".zip") or raw[:4] == b"PK\x03\x04"
     try:
+        if is_zip:
+            up_res = import_uploaded_artifact(filename=fname, content=raw)
+            if up_res.get("bundle_type") != "all_in_one":
+                raise HTTPException(
+                    status_code=400,
+                    detail="该 .zip 仅为纯补丁包（不含离线漏洞库），请在「离线平滑热修复」页面导入，或上传方案二《二合一离线总包》",
+                )
+            vdb_meta = up_res.get("vulndb_update") or {}
+            return {
+                "ok": True,
+                **up_res,
+                "sha256_verified": True,
+                "previous_version": vdb_meta.get("previous_version", ""),
+                "new_version": vdb_meta.get("new_version", ""),
+                "added_count": vdb_meta.get("added_count", 0),
+                "updated_count": vdb_meta.get("updated_count", 0),
+                "total_rules": vdb_meta.get("total_rules", 0),
+                "kev_count": vdb_meta.get("kev_count", 0),
+                "sample_new_cves": vdb_meta.get("sample_new_cves", []),
+            }
         data = json.loads(raw.decode("utf-8"))
         merged = verify_and_merge_vulndb_package(data, source_label="offline_vulndb_upload")
         reeval = reevaluate_stored_hosts(discovered_via="vulndb_import")
@@ -529,6 +643,8 @@ async def api_import_vulndb_and_reeval(file: UploadFile = File(...)):
             "sample_new_cves": merged["sample_new_cves"],
             "reeval_report": reeval,
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"导入离线漏洞库失败: {exc}")
 
@@ -890,6 +1006,11 @@ def api_list_snapshots():
     for r in rows:
         d = dict(r)
         d["probe_result"] = json.loads(d.pop("probe_result_json", "{}") or "{}")
+        d["verify_result"] = json.loads(d.pop("verify_result_json", "{}") or "{}")
+        d["verify_status"] = d.get("verify_status") or "unverified"
+        d["verify_note"] = d.get("verify_note") or ""
+        d["verified_at"] = d.get("verified_at") or ""
+        d["verified_by"] = d.get("verified_by") or ""
         items.append(d)
     return {"snapshots": items}
 
@@ -929,3 +1050,64 @@ def api_export_report(fmt: str = Query(default="html", pattern="^(html|md|json)$
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# 7. OpsShield V2.0 Intelligence, Waves, Blast-Radius & Pluggable AI Copilot
+# ---------------------------------------------------------------------------
+@app.get("/api/intelligence/mission")
+def api_intelligence_mission():
+    return get_mission_overview()
+
+
+@app.get("/api/intelligence/waves")
+def api_intelligence_waves():
+    return get_waves_overview()
+
+
+@app.get("/api/intelligence/blast-radius/{finding_id}")
+def api_intelligence_blast_radius(finding_id: int):
+    try:
+        return simulate_blast_radius(finding_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/intelligence/waves/{wave_id}/execute")
+def api_intelligence_execute_wave(wave_id: str, payload: WaveExecuteRequest):
+    waves_data = get_waves_overview()["waves"]
+    wave = next((w for w in waves_data if w["id"] == wave_id), None)
+    if not wave:
+        raise HTTPException(status_code=404, detail=f"未找到波次: {wave_id}")
+    if not wave["finding_ids"]:
+        raise HTTPException(status_code=400, detail=f"{wave['code']} 当前没有待执行的开放漏洞")
+    bundle_id = payload.bundle_id if payload.bundle_id is not None else wave.get("matched_bundle_id")
+    try:
+        res = execute_patch_orchestration(
+            finding_ids=wave["finding_ids"],
+            mode=payload.mode,
+            bundle_id=bundle_id,
+            job_name=f"{wave['code']} ({payload.mode})",
+            simulate_probe_failure=payload.simulate_probe_failure,
+        )
+        res["wave_id"] = wave_id
+        return res
+    except SecurityPolicyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/intelligence/copilot/query")
+def api_intelligence_copilot_query(payload: CopilotQueryRequest):
+    return query_copilot(query=payload.query, use_llm=payload.use_llm, host_id=payload.host_id)
+
+
+@app.get("/api/intelligence/copilot/config")
+def api_intelligence_get_llm_config():
+    return get_llm_config(redact=True)
+
+
+@app.put("/api/intelligence/copilot/config")
+def api_intelligence_update_llm_config(payload: LlmConfigUpdate):
+    return save_llm_config(payload.model_dump())
