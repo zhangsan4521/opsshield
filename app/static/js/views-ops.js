@@ -1059,6 +1059,9 @@ window.OpsShield = window.OpsShield || {};
 
   ns.renderPatcher = async function () {
     const el = document.getElementById("viewContainer");
+    const prevListEl = el.querySelector(".patch-list-col");
+    const prevScrollTop = prevListEl && ns._lastPatcherTab === ns.patcherTab ? prevListEl.scrollTop : 0;
+    ns._lastPatcherTab = ns.patcherTab;
     const [{ bundles }, { findings: allFindings }, { jobs }] = await Promise.all([
       ns.api("/api/bundles"),
       ns.api("/api/findings"),
@@ -1154,11 +1157,150 @@ window.OpsShield = window.OpsShield || {};
         </div>`
       : "";
 
+    const renderOpenInspectorHtml = (finding, blast) => {
+      if (!finding) {
+        return `<div class="empty-state" style="padding:48px 18px;">请在左侧点选一项待修复项查看详情。</div>`;
+      }
+      const meta = patchKindMeta(finding.patch_level);
+      const chain = (blast && blast.chain) || [];
+      return `
+        <div class="fix-inspector-head">
+          <div>
+            <div class="fix-inspector-title-row">
+              <span class="fix-inspector-comp">${esc(finding.component)}</span>
+              <span class="fix-tag ${meta.cls}">${meta.label}</span>
+              ${finding.kev_exploited ? `<span class="fix-kev">在野高危</span>` : ""}
+            </div>
+            <div class="fix-inspector-sub mono">${esc(finding.host_name)} · ${esc(finding.current_version)} → ${esc(finding.target_version)}</div>
+          </div>
+        </div>
+
+        <div class="fix-summary-banner ${meta.cls}">
+          <strong>修复说明：</strong>${esc(meta.desc)}
+        </div>
+
+        <div class="fix-inspector-actions">
+          <button type="button" class="btn btn-primary btn-magnetic" onclick="OpsShield.runPatchFlow([${finding.id}], '${finding.patch_level === "L4" ? "dry_run" : "canary"}', ${defaultBundleId ?? "null"}, false)">
+            ${finding.patch_level === "L4" ? "预演静默预装（不重启）" : "立即修复此项"}
+          </button>
+          <button type="button" class="btn" onclick="OpsShield.runPatchFlow([${finding.id}], 'dry_run', ${defaultBundleId ?? "null"}, false)">预览脚本</button>
+        </div>
+
+        <div class="wb-section" style="margin-top:4px;">
+          <div class="wb-section-head">
+            <span>影响范围预演</span>
+            ${blast ? `<span class="mono text-xs text-muted">快照 ${esc(blast.snapshot_size_est)} · 回滚 ${esc(blast.rollback_eta)}</span>` : ""}
+          </div>
+          <div class="br-chain">
+            ${chain
+              .map(
+                (n, idx) => `
+              <div class="br-node tone-${esc(n.tone || "neutral")}">
+                <span class="br-node-label">${esc(n.label)}</span>
+                <span class="br-node-val" title="${esc(n.value)}">${esc(n.value)}</span>
+              </div>
+              ${idx < chain.length - 1 ? `<div class="br-arrow" aria-hidden="true">→</div>` : ""}`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <details class="fix-details">
+          <summary>展开漏洞详情与技术依据</summary>
+          <div class="fix-details-body">
+            <div class="mono text-xs text-muted" style="margin-bottom:6px;">${esc(finding.cve_id)} · CVSS ${finding.cvss} · 策略 ${esc(finding.patch_level)}</div>
+            <div class="text-xs text-secondary" style="line-height:1.65;">${esc(finding.reason || "")}</div>
+          </div>
+        </details>`;
+    };
+
+    const renderDoneInspectorHtml = (finding) => {
+      if (!finding) {
+        return `<div class="empty-state" style="padding:48px 18px;">请在左侧选择一项已修复记录查看验真结果。</div>`;
+      }
+      const vr = finding.verify_result || {};
+      const checks = Array.isArray(vr.checks) ? vr.checks : [];
+      const fallbackChecks = [
+        { name: "软件包版本核对", status: "PENDING", detail: `${finding.current_version} → ${finding.target_version}` },
+        { name: "运行态进程核对", status: "PENDING", detail: "确认未残留旧版动态库映射" },
+        { name: "服务与端口健康", status: "PENDING", detail: "确认监听端口与协议正常" },
+        { name: "零重启合规确认", status: "PASS", detail: "未触发任何自动重启指令" },
+      ];
+      const shownChecks = checks.length ? checks.slice(0, 4) : fallbackChecks;
+      return `
+        <div class="fix-inspector-head">
+          <div>
+            <div class="fix-inspector-title-row">
+              <span class="fix-inspector-comp">${esc(finding.component)}</span>
+              ${ns.verifyBadge(finding.verify_status)}
+            </div>
+            <div class="fix-inspector-sub mono">${esc(finding.host_name)} · ${esc(finding.cve_id)} · ${esc(finding.current_version)} → ${esc(finding.target_version)}</div>
+          </div>
+        </div>
+
+        <div class="fix-inspector-actions">
+          <button type="button" class="btn btn-primary" id="btnWbAutoProbe" data-fid="${finding.id}">一键自动验真</button>
+          <button type="button" class="btn" onclick="OpsShield.openVerifyModal(${finding.id}, () => OpsShield.renderPatcher())">人工签收 / 填备注</button>
+        </div>
+
+        <div class="wb-probe-grid">
+          ${shownChecks
+            .map((ck) => {
+              const rawSt = String(ck.status || "PENDING").toUpperCase();
+              const isPass = rawSt === "PASS" || rawSt === "PASSED";
+              const isFail = rawSt === "FAIL" || rawSt === "FAILED";
+              const cls = isPass ? "pass" : isFail ? "fail" : rawSt === "WARN" ? "warn" : "";
+              return `<div class="wb-probe-card ${cls}">
+                <div class="wb-probe-head">
+                  <span>${esc(ck.name || ck.title || "验证项")}</span>
+                  <span class="pill ${isPass ? "pill-safe" : isFail ? "pill-critical" : "pill-neutral"} mono">${esc(rawSt)}</span>
+                </div>
+                <div class="wb-probe-ev">${esc(ck.detail || ck.evidence || ck.command || "")}</div>
+              </div>`;
+            })
+            .join("")}
+        </div>
+
+        ${
+          finding.verify_note
+            ? `<div class="fix-summary-banner tag-zero" style="margin-top:4px;"><strong>人工备注：</strong>${esc(finding.verify_note)}</div>`
+            : ""
+        }`;
+    };
+
+    const getKittyTipForFinding = (finding, tab) => {
+      if (!finding) return "点选左侧任意修复项，我会陪你一起看影响范围～";
+      if (tab === "done") return `${finding.component} 已处理好啦，点「一键自动验真」确认一下吧～`;
+      if (finding.patch_level === "L1") return `${finding.component} 可以无感热修，业务 0 中断喔～`;
+      if (finding.patch_level === "L4") return `${finding.component} 需要维护窗人工重启，已锁定禁止自动重启！`;
+      return `已选中 ${finding.component}，建议先看一眼影响范围再滚动修复～`;
+    };
+
+    const renderKittyCardHtml = (tipText) => `
+      <div class="kitty-stage-card" id="kittyStageCard">
+        <div class="kitty-stage-head">
+          <div class="kitty-stage-title">
+            <span class="kitty-stage-name">Hello Kitty</span>
+            <span class="kitty-stage-badge">3D 伴侣</span>
+            <span class="kitty-stage-hint">可拖动 360° 旋转</span>
+          </div>
+          <div class="kitty-stage-actions">
+            <button type="button" class="btn btn-xs" id="btnKittyGreet">打招呼</button>
+            <button type="button" class="btn btn-xs" id="btnKittyPlay">暂停</button>
+            <button type="button" class="btn btn-xs" id="btnKittyReset">重置</button>
+          </div>
+        </div>
+        <div class="kitty-canvas-wrap" id="kittyCanvasWrap"></div>
+        <div class="kitty-tip-bar">
+          <span class="kitty-tip-dot" aria-hidden="true"></span>
+          <span id="kittyTipText">${esc(tipText)}</span>
+        </div>
+      </div>
+    `;
+
     const renderOpenTab = () => {
       const groups = groupByHost(shownOpen);
       const isAllChecked = shownOpen.length > 0 && shownOpen.every((f) => ns.patcherSelectedIds.has(f.id));
-      const meta = activeFinding ? patchKindMeta(activeFinding.patch_level) : null;
-      const chain = (activeBlast && activeBlast.chain) || [];
 
       return `
         <div class="patch-toolbar">
@@ -1233,60 +1375,11 @@ window.OpsShield = window.OpsShield || {};
             }
           </div>
 
-          <div class="patch-inspector">
-            ${
-              activeFinding
-                ? `
-                <div class="fix-inspector-head">
-                  <div>
-                    <div class="fix-inspector-title-row">
-                      <span class="fix-inspector-comp">${esc(activeFinding.component)}</span>
-                      <span class="fix-tag ${meta.cls}">${meta.label}</span>
-                      ${activeFinding.kev_exploited ? `<span class="fix-kev">在野高危</span>` : ""}
-                    </div>
-                    <div class="fix-inspector-sub mono">${esc(activeFinding.host_name)} · ${esc(activeFinding.current_version)} → ${esc(activeFinding.target_version)}</div>
-                  </div>
-                </div>
-
-                <div class="fix-summary-banner ${meta.cls}">
-                  <strong>修复说明：</strong>${esc(meta.desc)}
-                </div>
-
-                <div class="fix-inspector-actions">
-                  <button type="button" class="btn btn-primary btn-magnetic" onclick="OpsShield.runPatchFlow([${activeFinding.id}], '${activeFinding.patch_level === "L4" ? "dry_run" : "canary"}', ${defaultBundleId ?? "null"}, false)">
-                    ${activeFinding.patch_level === "L4" ? "预演静默预装（不重启）" : "立即修复此项"}
-                  </button>
-                  <button type="button" class="btn" onclick="OpsShield.runPatchFlow([${activeFinding.id}], 'dry_run', ${defaultBundleId ?? "null"}, false)">预览脚本</button>
-                </div>
-
-                <div class="wb-section" style="margin-top:4px;">
-                  <div class="wb-section-head">
-                    <span>影响范围预演</span>
-                    ${activeBlast ? `<span class="mono text-xs text-muted">快照 ${esc(activeBlast.snapshot_size_est)} · 回滚 ${esc(activeBlast.rollback_eta)}</span>` : ""}
-                  </div>
-                  <div class="br-chain">
-                    ${chain
-                      .map(
-                        (n, idx) => `
-                      <div class="br-node tone-${esc(n.tone || "neutral")}">
-                        <span class="br-node-label">${esc(n.label)}</span>
-                        <span class="br-node-val" title="${esc(n.value)}">${esc(n.value)}</span>
-                      </div>
-                      ${idx < chain.length - 1 ? `<div class="br-arrow" aria-hidden="true">→</div>` : ""}`
-                      )
-                      .join("")}
-                  </div>
-                </div>
-
-                <details class="fix-details">
-                  <summary>展开漏洞详情与技术依据</summary>
-                  <div class="fix-details-body">
-                    <div class="mono text-xs text-muted" style="margin-bottom:6px;">${esc(activeFinding.cve_id)} · CVSS ${activeFinding.cvss} · 策略 ${esc(activeFinding.patch_level)}</div>
-                    <div class="text-xs text-secondary" style="line-height:1.65;">${esc(activeFinding.reason || "")}</div>
-                  </div>
-                </details>`
-                : `<div class="empty-state" style="padding:48px 18px;">请在左侧点选一项待修复项查看详情。</div>`
-            }
+          <div class="patch-right-col">
+            <div class="patch-inspector" id="patchInspector">
+              ${renderOpenInspectorHtml(activeFinding, activeBlast)}
+            </div>
+            ${renderKittyCardHtml(getKittyTipForFinding(activeFinding, "open"))}
           </div>
         </div>
       `;
@@ -1294,17 +1387,6 @@ window.OpsShield = window.OpsShield || {};
 
     const renderDoneTab = () => {
       const groups = groupByHost(shownDone);
-      const vr = (activeFinding && activeFinding.verify_result) || {};
-      const checks = Array.isArray(vr.checks) ? vr.checks : [];
-      const fallbackChecks = activeFinding
-        ? [
-            { name: "软件包版本核对", status: "PENDING", detail: `${activeFinding.current_version} → ${activeFinding.target_version}` },
-            { name: "运行态进程核对", status: "PENDING", detail: "确认未残留旧版动态库映射" },
-            { name: "服务与端口健康", status: "PENDING", detail: "确认监听端口与协议正常" },
-            { name: "零重启合规确认", status: "PASS", detail: "未触发任何自动重启指令" },
-          ]
-        : [];
-      const shownChecks = checks.length ? checks.slice(0, 4) : fallbackChecks;
 
       return `
         <div class="patch-toolbar">
@@ -1358,50 +1440,11 @@ window.OpsShield = window.OpsShield || {};
             }
           </div>
 
-          <div class="patch-inspector">
-            ${
-              activeFinding
-                ? `
-                <div class="fix-inspector-head">
-                  <div>
-                    <div class="fix-inspector-title-row">
-                      <span class="fix-inspector-comp">${esc(activeFinding.component)}</span>
-                      ${ns.verifyBadge(activeFinding.verify_status)}
-                    </div>
-                    <div class="fix-inspector-sub mono">${esc(activeFinding.host_name)} · ${esc(activeFinding.cve_id)} · ${esc(activeFinding.current_version)} → ${esc(activeFinding.target_version)}</div>
-                  </div>
-                </div>
-
-                <div class="fix-inspector-actions">
-                  <button type="button" class="btn btn-primary" id="btnWbAutoProbe" data-fid="${activeFinding.id}">一键自动验真</button>
-                  <button type="button" class="btn" onclick="OpsShield.openVerifyModal(${activeFinding.id}, () => OpsShield.renderPatcher())">人工签收 / 填备注</button>
-                </div>
-
-                <div class="wb-probe-grid">
-                  ${shownChecks
-                    .map((ck) => {
-                      const rawSt = String(ck.status || "PENDING").toUpperCase();
-                      const isPass = rawSt === "PASS" || rawSt === "PASSED";
-                      const isFail = rawSt === "FAIL" || rawSt === "FAILED";
-                      const cls = isPass ? "pass" : isFail ? "fail" : rawSt === "WARN" ? "warn" : "";
-                      return `<div class="wb-probe-card ${cls}">
-                        <div class="wb-probe-head">
-                          <span>${esc(ck.name || ck.title || "验证项")}</span>
-                          <span class="pill ${isPass ? "pill-safe" : isFail ? "pill-critical" : "pill-neutral"} mono">${esc(rawSt)}</span>
-                        </div>
-                        <div class="wb-probe-ev">${esc(ck.detail || ck.evidence || ck.command || "")}</div>
-                      </div>`;
-                    })
-                    .join("")}
-                </div>
-
-                ${
-                  activeFinding.verify_note
-                    ? `<div class="fix-summary-banner tag-zero" style="margin-top:4px;"><strong>人工备注：</strong>${esc(activeFinding.verify_note)}</div>`
-                    : ""
-                }`
-                : `<div class="empty-state" style="padding:48px 18px;">请在左侧选择一项已修复记录查看验真结果。</div>`
-            }
+          <div class="patch-right-col">
+            <div class="patch-inspector" id="patchInspector">
+              ${renderDoneInspectorHtml(activeFinding)}
+            </div>
+            ${renderKittyCardHtml(getKittyTipForFinding(activeFinding, "done"))}
           </div>
         </div>
       `;
@@ -1647,20 +1690,15 @@ window.OpsShield = window.OpsShield || {};
       };
     }
 
-    el.querySelectorAll("[data-select-finding]").forEach((card) => {
-      card.onclick = () => {
-        ns.selectedFindingId = Number(card.dataset.selectFinding);
-        const runSwitch = () => ns.renderPatcher();
-        if (ns.motion && typeof ns.motion.flipTransition === "function") {
-          ns.motion.flipTransition(".patch-inspector", runSwitch, { duration: 0.28 });
-        } else {
-          runSwitch();
-        }
-      };
-    });
+    // Restore scroll position on full re-renders (never jump back to top!)
+    const newListEl = el.querySelector(".patch-list-col");
+    if (newListEl && prevScrollTop > 0) {
+      newListEl.scrollTop = prevScrollTop;
+    }
 
-    const wbAuto = document.getElementById("btnWbAutoProbe");
-    if (wbAuto) {
+    const bindAutoProbeBtn = () => {
+      const wbAuto = document.getElementById("btnWbAutoProbe");
+      if (!wbAuto) return;
       wbAuto.onclick = async () => {
         const fid = Number(wbAuto.dataset.fid);
         wbAuto.disabled = true;
@@ -1678,7 +1716,60 @@ window.OpsShield = window.OpsShield || {};
           wbAuto.textContent = "一键自动验真";
         }
       };
+    };
+
+    // Mount or unmount interactive 3D Hello Kitty companion
+    const kittyWrap = document.getElementById("kittyCanvasWrap");
+    if (kittyWrap && ns.kittyStage && typeof ns.kittyStage.mount === "function") {
+      ns.kittyStage.mount(kittyWrap, getKittyTipForFinding(activeFinding, ns.patcherTab));
+      const gBtn = document.getElementById("btnKittyGreet");
+      if (gBtn) gBtn.onclick = () => ns.kittyStage.pulseGreet("嗨～今天也要稳稳零中断修复呀！");
+      const pBtn = document.getElementById("btnKittyPlay");
+      if (pBtn) pBtn.onclick = () => ns.kittyStage.togglePlay();
+      const rBtn = document.getElementById("btnKittyReset");
+      if (rBtn) rBtn.onclick = () => ns.kittyStage.resetView();
+    } else if (ns.kittyStage && typeof ns.kittyStage.unmount === "function") {
+      ns.kittyStage.unmount();
     }
+
+    // In-place selection handler: updates ONLY #patchInspector — ZERO scroll jump!
+    let selectSeq = 0;
+    el.querySelectorAll("[data-select-finding]").forEach((card) => {
+      card.onclick = async () => {
+        const fid = Number(card.dataset.selectFinding);
+        const found = activeList.find((x) => x.id === fid);
+        if (!found) return;
+        ns.selectedFindingId = fid;
+        el.querySelectorAll(".fix-card[data-select-finding]").forEach((c) => {
+          c.classList.toggle("active", Number(c.dataset.selectFinding) === fid);
+        });
+
+        const inspector = document.getElementById("patchInspector");
+        if (!inspector) return;
+
+        if (ns.kittyStage && typeof ns.kittyStage.pulseGreet === "function") {
+          ns.kittyStage.pulseGreet(getKittyTipForFinding(found, ns.patcherTab));
+        }
+
+        if (ns.patcherTab === "done") {
+          inspector.innerHTML = renderDoneInspectorHtml(found);
+          bindAutoProbeBtn();
+          return;
+        }
+
+        const mySeq = ++selectSeq;
+        inspector.classList.add("is-updating");
+        let blast = null;
+        try {
+          blast = await ns.api(`/api/intelligence/blast-radius/${fid}`);
+        } catch (_) {}
+        if (mySeq !== selectSeq) return;
+        inspector.innerHTML = renderOpenInspectorHtml(found, blast);
+        inspector.classList.remove("is-updating");
+      };
+    });
+
+    bindAutoProbeBtn();
 
     const togUp = document.getElementById("btnToggleUploadBox");
     if (togUp) {

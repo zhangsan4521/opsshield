@@ -267,6 +267,9 @@ window.OpsShield = window.OpsShield || {};
 
   ns.navigate = async function (view) {
     if (!VIEW_RENDERERS[view]) view = "dashboard";
+    if (view !== "patcher" && ns.kittyStage && typeof ns.kittyStage.unmount === "function") {
+      ns.kittyStage.unmount();
+    }
     if (view === "workshop" && currentView && currentView !== "workshop") {
       lastIntranetView = currentView;
     } else if (view !== "workshop") {

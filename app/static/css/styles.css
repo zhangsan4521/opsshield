@@ -3923,18 +3923,150 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
   color: var(--crimson);
 }
 
-.patch-inspector {
+.patch-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-self: start;
   position: sticky;
   top: 76px;
+  min-width: 0;
+}
+
+.patch-inspector {
+  position: static;
   border-radius: 18px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   box-shadow: var(--v2-card-shadow);
-  padding: 22px 24px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
+  transition: opacity 160ms var(--ease-out);
+}
+.patch-inspector.is-updating {
+  opacity: 0.65;
+}
+
+/* Interactive 3D Hello Kitty Companion Card */
+.kitty-stage-card {
+  border-radius: 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--v2-card-shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.kitty-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+}
+.kitty-stage-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kitty-stage-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.kitty-stage-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(244, 114, 182, 0.16);
+  color: #F472B6;
+  border: 1px solid rgba(244, 114, 182, 0.38);
+}
+[data-theme="light"] .kitty-stage-badge {
+  background: rgba(236, 72, 153, 0.1);
+  color: #DB2777;
+  border-color: rgba(236, 72, 153, 0.3);
+}
+.kitty-stage-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.kitty-stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kitty-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 235px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse 68% 58% at 50% 62%, rgba(244, 114, 182, 0.18) 0%, rgba(56, 189, 248, 0.08) 48%, transparent 78%),
+    var(--bg-subtle);
+  cursor: grab;
+  user-select: none;
+}
+.kitty-canvas-wrap:active {
+  cursor: grabbing;
+}
+[data-theme="light"] .kitty-canvas-wrap {
+  background:
+    radial-gradient(ellipse 72% 62% at 50% 62%, rgba(244, 114, 182, 0.15) 0%, rgba(254, 242, 248, 0.65) 52%, rgba(241, 245, 249, 0.45) 100%);
+}
+.kitty-webgl-canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+  outline: none;
+}
+.kitty-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+@keyframes kittyFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.kitty-fallback-img {
+  max-height: 260px;
+  width: auto;
+  object-fit: contain;
+  animation: kittyFloat 3.6s ease-in-out infinite;
+  filter: drop-shadow(0 12px 24px rgba(236, 72, 153, 0.2));
+}
+.kitty-tip-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-surface-elevated);
+}
+.kitty-tip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #F472B6;
+  box-shadow: 0 0 0 3px rgba(244, 114, 182, 0.22);
+  flex-shrink: 0;
 }
 .fix-inspector-title-row {
   display: flex;
@@ -4014,6 +4146,7 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
 @media (max-width: 1100px) {
   .patch-split { grid-template-columns: 1fr; }
   .patch-list-col { max-height: none; }
+  .patch-right-col,
   .patch-inspector { position: static; }
   .mission-steps-ribbon { flex-direction: column; }
   .mission-step-sep { display: none; }
