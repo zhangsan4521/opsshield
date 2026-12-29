@@ -130,6 +130,7 @@ window.OpsShield = window.OpsShield || {};
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
         <button class="btn btn-primary btn-sm" id="modalBtnSyncIntel">立即联网拉取最新 CVE (OSV + KEV)</button>
+        <button class="btn btn-sm" id="modalBtnBrowseCves">浏览公网 CVE 情报库 (${st.total_rules} 条) →</button>
         <a class="btn btn-sm" href="/api/intel/vulndb/export">下载离线漏洞库包（方案一）</a>
         <label class="btn btn-sm" style="cursor:pointer;">
           导入离线漏洞库包 / 二合一包 (.json / .zip)
@@ -161,6 +162,16 @@ window.OpsShield = window.OpsShield || {};
       }
     `;
     ns.openModal("漏洞知识库与离线情报同步中心", "出厂基线种子库只读保留 · 运行时版本化融合 OSV.dev 与 CISA KEV", body);
+
+    const browseBtn = document.getElementById("modalBtnBrowseCves");
+    if (browseBtn) {
+      browseBtn.onclick = () => {
+        ns.closeModal();
+        ns.cveCatalogCache = null;
+        ns.workshopTab = "cves";
+        ns.navigate("workshop");
+      };
+    }
 
     document.getElementById("modalBtnSyncIntel").onclick = async () => {
       const btn = document.getElementById("modalBtnSyncIntel");
@@ -707,6 +718,7 @@ window.OpsShield = window.OpsShield || {};
         if (currentMode === "online") {
           const res = await ns.api("/api/intel/sync", { method: "POST", body: { max_per_component: 4 } });
           ns.latestSyncResult = res;
+          ns.cveCatalogCache = null;
           ns.toast(
             `公网情报同步完成：${res.new_version}（新增 ${res.added_count} / 更新 ${res.updated_count} / KEV ${res.kev_count}）`,
             res.degraded ? "warning" : "success"

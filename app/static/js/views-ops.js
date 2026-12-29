@@ -8,14 +8,175 @@ window.OpsShield = window.OpsShield || {};
    * VIEW 4: Online Smart Package Workshop (Public CVE Sync + 3 Clear Tabs)
    * ========================================================================= */
   ns.workshopResolved = [];
-  ns.workshopTab = "plan2"; // 'plan2' | 'plan1' | 'manual'
+  ns.workshopTab = "plan2"; // 'plan2' | 'plan1' | 'manual' | 'cves'
   ns.latestSyncResult = null;
   ns.latestCollision = null;
   ns.latestAllInOneBuilt = null;
+  ns.cveCatalogCache = null;
+  ns.cveFilterSource = "all"; // 'all' | 'OSV.dev' | 'kev' | 'OpsShield-Seed'
+  ns.cveFilterSeverity = "all"; // 'all' | 'critical' | 'high' | 'medium' | 'low'
+  ns.cveFilterComponent = "all";
+  ns.cveSearchQuery = "";
+
+  function cveSourceMeta(src) {
+    if (src === "OSV.dev") return { label: "OSV.dev", cls: "src-osv" };
+    if (src === "CISA KEV") return { label: "CISA KEV", cls: "src-kev" };
+    return { label: "出厂基线", cls: "src-seed" };
+  }
+
+  function cvePatchMeta(level) {
+    if (level === "L1") return { label: "无感热修", cls: "tag-zero" };
+    if (level === "L4") return { label: "需维护窗", cls: "tag-window" };
+    return { label: "滚动修复", cls: "tag-rolling" };
+  }
+
+  function cveSevLabel(sev) {
+    if (sev === "critical") return "严重";
+    if (sev === "high") return "高危";
+    if (sev === "low") return "低危";
+    return "中危";
+  }
+
+  ns.openCveDetailDrawer = function (item) {
+    if (!item) return;
+    const sm = cveSourceMeta(item.source);
+    const pm = cvePatchMeta(item.default_patch_level);
+    const bpEntries = Object.entries(item.backport_fixed || {});
+    const refs = (item.references || []).filter((u) => /^https?:\/\//i.test(String(u)));
+    const osFams = item.os_families || [];
+    const safeComp = esc(item.component || "");
+    const pubStr = item.published_at ? String(item.published_at).slice(0, 10) : "基线规则";
+    const body = `
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
+        <span class="cve-source-tag ${sm.cls}">${sm.label}</span>
+        ${item.kev_exploited ? `<span class="pill pill-kev">CISA KEV 在野利用</span>` : ""}
+        <span class="fix-tag ${pm.cls}">${pm.label} · ${esc(item.default_patch_level)}</span>
+        <span class="pill pill-neutral mono">${esc(item.component)}</span>
+      </div>
+
+      <h4 style="margin:0 0 12px;font-size:14.5px;line-height:1.5;color:var(--text-primary);">${esc(item.title || item.cve_id)}</h4>
+
+      <div class="cve-meta-grid">
+        <div class="cve-meta-cell">
+          <div class="cve-meta-label">CVSS / 严重等级</div>
+          <div class="cve-meta-val mono">${Number(item.cvss || 0).toFixed(1)} · ${cveSevLabel(item.severity)}</div>
+        </div>
+        <div class="cve-meta-cell">
+          <div class="cve-meta-label">发布 / 录入日期</div>
+          <div class="cve-meta-val mono">${esc(pubStr)}</div>
+        </div>
+        <div class="cve-meta-cell">
+          <div class="cve-meta-label">受影响版本</div>
+          <div class="cve-meta-val mono">${esc(item.affected_below ? `< ${item.affected_below}` : "见官方安全通告")}</div>
+        </div>
+        <div class="cve-meta-cell">
+          <div class="cve-meta-label">安全修复版本</div>
+          <div class="cve-meta-val mono" style="color:var(--emerald);">${esc(item.fixed_version || "按厂商通告修复")}</div>
+        </div>
+      </div>
+
+      ${
+        item.kev_exploited
+          ? `<div class="alert-strip danger" style="margin-bottom:12px;padding:10px 12px;font-size:12px;">
+              <div>
+                <strong>CISA KEV 在野利用告警</strong>：
+                录入 <span class="mono">${esc(item.kev_date_added || "--")}</span> ·
+                勒索关联 <span class="mono">${esc(item.kev_ransomware || "Unknown")}</span>
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        osFams.length
+          ? `<div style="margin-bottom:12px;">
+              <div class="text-xs text-muted" style="margin-bottom:5px;">覆盖操作系统家族</div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                ${osFams.map((os) => `<span class="pill pill-neutral mono">${esc(os)}</span>`).join("")}
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        bpEntries.length
+          ? `<div style="margin-bottom:12px;">
+              <div class="text-xs text-muted" style="margin-bottom:5px;">发行版 Backport 安全修补版本</div>
+              <table class="cve-backport-table">
+                <thead><tr><th>发行版</th><th>官方安全修复版</th></tr></thead>
+                <tbody>
+                  ${bpEntries.map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="mono" style="color:var(--emerald);">${esc(v)}</td></tr>`).join("")}
+                </tbody>
+              </table>
+            </div>`
+          : ""
+      }
+
+      <div style="margin-bottom:12px;">
+        <div class="text-xs text-muted" style="margin-bottom:5px;">修复策略与情报说明</div>
+        <div class="fix-summary-banner" style="font-size:12.5px;">${esc(item.rationale || "请结合内网资产版本核验并优先安排同主线稳定版升级。")}</div>
+      </div>
+
+      ${
+        refs.length
+          ? `<div style="margin-bottom:14px;">
+              <div class="text-xs text-muted" style="margin-bottom:4px;">权威参考通告（${refs.length}）</div>
+              <div class="cve-ref-list">
+                ${refs.map((u) => `<a class="cve-ref-link mono" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)} ↗</a>`).join("")}
+              </div>
+            </div>`
+          : ""
+      }
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">
+        <button type="button" class="btn btn-primary btn-sm" id="drawerAddCveToManual">加入手动备包清单 (${safeComp})</button>
+        <button type="button" class="btn btn-sm" onclick="OpsShield.closeDrawer()">关闭</button>
+      </div>
+    `;
+    const sub = item.osv_id ? `${item.osv_id} · ${item.source}` : `${item.source} · ${item.match_mode === "advisory_only" ? "情报告警" : "精确版本规则"}`;
+    ns.openDrawer(item.cve_id, sub, body);
+
+    const addBtn = document.getElementById("drawerAddCveToManual");
+    if (addBtn) {
+      addBtn.onclick = async () => {
+        const osFam = (osFams[0] && ["kylin-server", "kylin-desktop", "ubuntu", "centos", "windows"].includes(osFams[0])) ? osFams[0] : "ubuntu";
+        const arch = osFam.startsWith("kylin") ? "aarch64" : "x86_64";
+        try {
+          const res = await ns.api("/api/workshop/resolve", {
+            method: "POST",
+            body: { items: [{ os_family: osFam, arch, component: item.component }] },
+          });
+          const added = res.resolved_packages && res.resolved_packages[0];
+          if (added) {
+            const dup = ns.workshopResolved.find(
+              (x) => x.os_family === added.os_family && x.arch === added.arch && x.component === added.component
+            );
+            if (!dup) ns.workshopResolved.unshift(added);
+            ns.toast(`已将 ${added.component} → ${added.target_version} (${added.arch}) 加入手动备包清单`, "success");
+          } else {
+            ns.toast(`已跳转至手动选型，可按需选择 ${item.component}`, "info");
+          }
+          ns.closeDrawer();
+          ns.workshopTab = "manual";
+          ns.renderWorkshop();
+        } catch (e) {
+          ns.toast(e.message, "error");
+        }
+      };
+    }
+  };
 
   ns.renderWorkshop = async function () {
     const el = document.getElementById("viewContainer");
     const intel = (await ns.refreshIntelStatus()) || (await ns.api("/api/intel/status"));
+
+    if (ns.workshopTab === "cves" || !ns.cveCatalogCache) {
+      try {
+        ns.cveCatalogCache = await ns.api("/api/intel/cves");
+      } catch (_) {
+        ns.cveCatalogCache = { catalog_version: intel.catalog_version, total: 0, facets: { osv_count: 0, kev_count: 0, seed_count: 0, public_count: 0, components: [] }, items: [] };
+      }
+    }
 
     if (!ns.workshopResolved.length && ns.workshopTab !== "plan2") {
       try {
@@ -318,6 +479,116 @@ window.OpsShield = window.OpsShield || {};
       ${renderResolvedListHtml()}
     `;
 
+    const cveData = ns.cveCatalogCache || { total: 0, facets: { osv_count: 0, kev_count: 0, seed_count: 0, components: [] }, items: [] };
+    const cveFacets = cveData.facets || { osv_count: 0, kev_count: 0, seed_count: 0, components: [] };
+
+    const getFilteredCves = () => {
+      const q = (ns.cveSearchQuery || "").trim().toLowerCase();
+      return (cveData.items || []).filter((it) => {
+        if (ns.cveFilterSource === "kev" && !it.kev_exploited) return false;
+        if (ns.cveFilterSource !== "all" && ns.cveFilterSource !== "kev" && it.source !== ns.cveFilterSource) return false;
+        if (ns.cveFilterSeverity !== "all" && it.severity !== ns.cveFilterSeverity) return false;
+        if (ns.cveFilterComponent !== "all" && it.component !== ns.cveFilterComponent) return false;
+        if (q) {
+          const hay = `${it.cve_id} ${it.osv_id || ""} ${it.component} ${it.title || ""} ${it.fixed_version || ""} ${it.rationale || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    };
+
+    const renderCveRowsHtml = (list) => {
+      if (!list.length) {
+        return `<tr><td colspan="6"><div class="empty-state" style="padding:36px 16px;">当前筛选条件下没有匹配的 CVE 情报记录，试试清空搜索或切换「全部」。</div></td></tr>`;
+      }
+      return list
+        .map((it, idx) => {
+          const sm = cveSourceMeta(it.source);
+          const pm = cvePatchMeta(it.default_patch_level);
+          const pub = it.published_at ? String(it.published_at).slice(0, 10) : "基线";
+          const sevCls = it.severity === "critical" ? "pill-critical" : it.severity === "high" ? "pill-warning" : it.severity === "low" ? "pill-safe" : "pill-blue";
+          return `
+            <tr class="cve-row" data-cve-idx="${idx}">
+              <td>
+                <div class="mono fw-600" style="font-size:12.5px;">${esc(it.cve_id)}</div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;">
+                  <span class="cve-source-tag ${sm.cls}">${sm.label}</span>
+                  ${it.kev_exploited ? `<span class="fix-kev">在野 KEV</span>` : ""}
+                </div>
+              </td>
+              <td>
+                <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
+                  <span class="pill pill-neutral mono" style="font-size:11px;">${esc(it.component)}</span>
+                  ${it.osv_id ? `<span class="mono text-xs text-muted">${esc(it.osv_id)}</span>` : ""}
+                </div>
+                <div class="cve-row-title" title="${esc(it.title || "")}">${esc(it.title || "无摘要描述")}</div>
+              </td>
+              <td>
+                <div class="mono fw-600" style="font-size:13px;">${Number(it.cvss || 0).toFixed(1)}</div>
+                <span class="pill ${sevCls}" style="margin-top:3px;">${cveSevLabel(it.severity)}</span>
+              </td>
+              <td>
+                <div class="mono text-xs" style="color:var(--emerald);max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.fixed_version || "")}">${esc(it.fixed_version || "见通告")}</div>
+                <div style="margin-top:4px;"><span class="fix-tag ${pm.cls}">${pm.label}</span></div>
+              </td>
+              <td class="mono text-xs text-muted">${esc(pub)}</td>
+              <td onclick="event.stopPropagation()">
+                <button type="button" class="btn btn-xs" data-cve-detail-idx="${idx}">详情</button>
+              </td>
+            </tr>`;
+        })
+        .join("");
+    };
+
+    const renderCveBrowserTab = () => {
+      const initialList = getFilteredCves();
+      return `
+        <div class="panel">
+          <div class="cve-toolbar">
+            <div class="cve-toolbar-row">
+              <div class="cve-filter-group">
+                <button type="button" class="filter-pill ${ns.cveFilterSource === "all" ? "active" : ""}" data-csrc="all">全部 (${cveData.total || 0})</button>
+                <button type="button" class="filter-pill ${ns.cveFilterSource === "OSV.dev" ? "active" : ""}" data-csrc="OSV.dev">公网 OSV.dev (${cveFacets.osv_count || 0})</button>
+                <button type="button" class="filter-pill ${ns.cveFilterSource === "kev" ? "active" : ""}" data-csrc="kev">CISA KEV 在野 (${cveFacets.kev_count || 0})</button>
+                <button type="button" class="filter-pill ${ns.cveFilterSource === "OpsShield-Seed" ? "active" : ""}" data-csrc="OpsShield-Seed">出厂基线 (${cveFacets.seed_count || 0})</button>
+              </div>
+              <span class="text-xs text-muted mono" id="cveResultCount">显示 ${initialList.length} / ${cveData.total || 0} 条</span>
+            </div>
+            <div class="cve-toolbar-row">
+              <div class="cve-filter-group">
+                <button type="button" class="filter-pill ${ns.cveFilterSeverity === "all" ? "active" : ""}" data-csev="all">全部等级</button>
+                <button type="button" class="filter-pill ${ns.cveFilterSeverity === "critical" ? "active" : ""}" data-csev="critical">严重</button>
+                <button type="button" class="filter-pill ${ns.cveFilterSeverity === "high" ? "active" : ""}" data-csev="high">高危</button>
+                <button type="button" class="filter-pill ${ns.cveFilterSeverity === "medium" ? "active" : ""}" data-csev="medium">中危</button>
+                <select class="select cve-comp-select" id="cveComponentFilter" aria-label="按组件筛选">
+                  <option value="all" ${ns.cveFilterComponent === "all" ? "selected" : ""}>全部组件 (${(cveFacets.components || []).length})</option>
+                  ${(cveFacets.components || []).map((c) => `<option value="${esc(c)}" ${ns.cveFilterComponent === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+                </select>
+              </div>
+              <input type="search" class="input cve-search-input" id="cveSearchInput" value="${esc(ns.cveSearchQuery)}" placeholder="搜索 CVE 编号、组件、版本或描述..." />
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>CVE 编号 / 来源</th>
+                  <th>组件与漏洞摘要</th>
+                  <th>CVSS / 等级</th>
+                  <th>安全修复版本 / 方式</th>
+                  <th>发布日期</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="cveTableBody">
+                ${renderCveRowsHtml(initialList)}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    };
+
     el.innerHTML = `
       <section class="domain-context-banner is-online" data-stagger="0" aria-label="当前处于外网联网端模式">
         <div class="domain-banner-left">
@@ -369,12 +640,12 @@ window.OpsShield = window.OpsShield || {};
             <div class="intel-metric-label">运行时版本</div>
             <div class="intel-metric-val mono">${esc(intel.catalog_version)}</div>
           </div>
-          <div class="intel-metric-box">
-            <div class="intel-metric-label">有效规则</div>
+          <div class="intel-metric-box is-clickable" id="metricOpenAllCves" role="button" tabindex="0" title="点击查看全部漏洞规则与公网 CVE 详情">
+            <div class="intel-metric-label">有效规则 <span class="intel-metric-hint">查看列表 →</span></div>
             <div class="intel-metric-val">${intel.total_rules} <span class="text-xs text-muted fw-400">OSV ${osvStat.fetched_details || 0}</span></div>
           </div>
-          <div class="intel-metric-box">
-            <div class="intel-metric-label">CISA KEV 在野利用</div>
+          <div class="intel-metric-box is-clickable" id="metricOpenKevCves" role="button" tabindex="0" title="点击筛选查看全部 CISA KEV 在野利用漏洞">
+            <div class="intel-metric-label">CISA KEV 在野利用 <span class="intel-metric-hint">查看列表 →</span></div>
             <div class="intel-metric-val" style="color:var(--crimson);">${intel.kev_count} <span class="text-xs text-muted fw-400">源库 ${kevStat.feed_total || 0}</span></div>
           </div>
           <div class="intel-metric-box">
@@ -397,10 +668,14 @@ window.OpsShield = window.OpsShield || {};
         <button class="workshop-tab ${ns.workshopTab === "manual" ? "active" : ""}" data-wtab="manual" role="tab" aria-selected="${ns.workshopTab === "manual"}">
           <span>手动选型备包</span>
         </button>
+        <button class="workshop-tab ${ns.workshopTab === "cves" ? "active" : ""}" data-wtab="cves" role="tab" aria-selected="${ns.workshopTab === "cves"}">
+          <span>公网 CVE 情报库</span>
+          <span class="pill pill-blue mono">${intel.total_rules || 0}</span>
+        </button>
       </div>
 
       <div id="workshopTabBody" data-stagger="3">
-        ${ns.workshopTab === "plan2" ? renderPlan2Tab() : ns.workshopTab === "plan1" ? renderPlan1Tab() : renderManualTab()}
+        ${ns.workshopTab === "plan2" ? renderPlan2Tab() : ns.workshopTab === "plan1" ? renderPlan1Tab() : ns.workshopTab === "manual" ? renderManualTab() : renderCveBrowserTab()}
       </div>
     `;
 
@@ -417,6 +692,32 @@ window.OpsShield = window.OpsShield || {};
       };
     });
 
+    // Metric box shortcuts -> jump straight into CVE browser
+    const openAllMetric = document.getElementById("metricOpenAllCves");
+    if (openAllMetric) {
+      const goAll = () => {
+        ns.cveFilterSource = "all";
+        ns.cveFilterSeverity = "all";
+        ns.cveFilterComponent = "all";
+        ns.workshopTab = "cves";
+        ns.renderWorkshop();
+      };
+      openAllMetric.onclick = goAll;
+      openAllMetric.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); goAll(); } };
+    }
+    const openKevMetric = document.getElementById("metricOpenKevCves");
+    if (openKevMetric) {
+      const goKev = () => {
+        ns.cveFilterSource = "kev";
+        ns.cveFilterSeverity = "all";
+        ns.cveFilterComponent = "all";
+        ns.workshopTab = "cves";
+        ns.renderWorkshop();
+      };
+      openKevMetric.onclick = goKev;
+      openKevMetric.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); goKev(); } };
+    }
+
     // Live Public CVE Sync button
     document.getElementById("btnLiveIntelSync").onclick = async () => {
       const btn = document.getElementById("btnLiveIntelSync");
@@ -425,6 +726,7 @@ window.OpsShield = window.OpsShield || {};
       try {
         const res = await ns.api("/api/intel/sync", { method: "POST", body: { max_per_component: 4 } });
         ns.latestSyncResult = res;
+        ns.cveCatalogCache = null;
         ns.toast(
           `公网最新漏洞同步完成：${res.new_version}（新增 ${res.added_count} / 更新 ${res.updated_count} / KEV ${res.kev_count}）`,
           res.degraded ? "warning" : "success"
@@ -437,6 +739,68 @@ window.OpsShield = window.OpsShield || {};
         btn.textContent = "同步最新公网 CVE";
       }
     };
+
+    // Tab 4 (Public CVE Browser) live filtering bindings
+    if (ns.workshopTab === "cves") {
+      let currentShownCves = getFilteredCves();
+      const bindCveRowClicks = () => {
+        const tbody = document.getElementById("cveTableBody");
+        if (!tbody) return;
+        tbody.querySelectorAll("[data-cve-idx]").forEach((row) => {
+          row.onclick = () => {
+            const it = currentShownCves[Number(row.dataset.cveIdx)];
+            if (it) ns.openCveDetailDrawer(it);
+          };
+        });
+        tbody.querySelectorAll("[data-cve-detail-idx]").forEach((btn) => {
+          btn.onclick = (ev) => {
+            ev.stopPropagation();
+            const it = currentShownCves[Number(btn.dataset.cveDetailIdx)];
+            if (it) ns.openCveDetailDrawer(it);
+          };
+        });
+      };
+
+      const refreshCveTableOnly = () => {
+        currentShownCves = getFilteredCves();
+        const tbody = document.getElementById("cveTableBody");
+        const cntEl = document.getElementById("cveResultCount");
+        if (tbody) tbody.innerHTML = renderCveRowsHtml(currentShownCves);
+        if (cntEl) cntEl.textContent = `显示 ${currentShownCves.length} / ${cveData.total || 0} 条`;
+        bindCveRowClicks();
+      };
+
+      bindCveRowClicks();
+
+      el.querySelectorAll("[data-csrc]").forEach((btn) => {
+        btn.onclick = () => {
+          ns.cveFilterSource = btn.dataset.csrc;
+          el.querySelectorAll("[data-csrc]").forEach((b) => b.classList.toggle("active", b === btn));
+          refreshCveTableOnly();
+        };
+      });
+      el.querySelectorAll("[data-csev]").forEach((btn) => {
+        btn.onclick = () => {
+          ns.cveFilterSeverity = btn.dataset.csev;
+          el.querySelectorAll("[data-csev]").forEach((b) => b.classList.toggle("active", b === btn));
+          refreshCveTableOnly();
+        };
+      });
+      const compSel = document.getElementById("cveComponentFilter");
+      if (compSel) {
+        compSel.onchange = () => {
+          ns.cveFilterComponent = compSel.value;
+          refreshCveTableOnly();
+        };
+      }
+      const searchInp = document.getElementById("cveSearchInput");
+      if (searchInp) {
+        searchInp.oninput = () => {
+          ns.cveSearchQuery = searchInp.value;
+          refreshCveTableOnly();
+        };
+      }
+    }
 
     // Tab 1 (Plan 2) bindings
     if (ns.workshopTab === "plan2") {

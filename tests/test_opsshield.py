@@ -674,3 +674,45 @@ def test_ssh_banner_probe_diagnostics_and_host_auth_type(client: TestClient):
     assert updated.status_code == 200
     assert updated.json()["username"] == "root"
     assert updated.json()["auth_type"] == "password"
+
+
+def test_public_cve_catalog_listing_and_filters(client: TestClient):
+    """GET /api/intel/cves returns catalog rules with accurate facet counts and filter support."""
+    resp = client.get("/api/intel/cves")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total"] >= 1
+    assert data["filtered_count"] == len(data["items"]) == data["total"]
+    assert "facets" in data and isinstance(data["facets"]["components"], list)
+    first = data["items"][0]
+    for field in ("cve_id", "component", "cvss", "severity", "source", "references", "backport_fixed"):
+        assert field in first
+
+    # Filter by component
+    comp = first["component"]
+    c_resp = client.get(f"/api/intel/cves?component={comp}")
+    assert c_resp.status_code == 200
+    c_data = c_resp.json()
+    assert c_data["filtered_count"] >= 1
+    assert all(it["component"] == comp for it in c_data["items"])
+
+    # Filter by exact CVE ID search
+    cid = first["cve_id"]
+    q_resp = client.get(f"/api/intel/cves?q={cid.lower()}")
+    assert q_resp.status_code == 200
+    q_data = q_resp.json()
+    assert q_data["filtered_count"] >= 1
+    assert any(it["cve_id"] == cid for it in q_data["items"])
+
+    # Filter by kev_only & source
+    kev_resp = client.get("/api/intel/cves?kev_only=true")
+    assert kev_resp.status_code == 200
+    kev_data = kev_resp.json()
+    assert all(it["kev_exploited"] is True for it in kev_data["items"])
+    assert kev_data["filtered_count"] == data["facets"]["kev_count"]
+
+    src_resp = client.get("/api/intel/cves?source=OpsShield-Seed")
+    assert src_resp.status_code == 200
+    src_data = src_resp.json()
+    assert all(it["source"] == "OpsShield-Seed" for it in src_data["items"])
+    assert src_data["filtered_count"] == data["facets"]["seed_count"]

@@ -43,6 +43,7 @@ from app.services.downloader import (
 from app.services.intel_sync import (
     export_vulndb_package,
     get_intel_status,
+    list_public_cves,
     sync_public_intel,
     verify_and_merge_vulndb_package,
 )
@@ -561,6 +562,23 @@ async def api_import_catalog(file: UploadFile = File(...)):
 @app.get("/api/intel/status")
 def api_intel_status():
     return get_intel_status()
+
+
+@app.get("/api/intel/cves")
+def api_intel_cves(
+    q: str = "",
+    source: str = "",
+    component: str = "",
+    severity: str = "",
+    kev_only: bool = False,
+):
+    return list_public_cves(
+        q=q,
+        source=source,
+        component=component,
+        severity=severity,
+        kev_only=kev_only,
+    )
 
 
 @app.post("/api/intel/sync")

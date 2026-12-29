@@ -4419,3 +4419,179 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     padding: 14px;
   }
 }
+
+/* =========================================================================
+ * Public CVE Intelligence Browser (OSV.dev / CISA KEV / Seed Rules)
+ * ========================================================================= */
+.intel-metric-box.is-clickable {
+  cursor: pointer;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), transform 140ms var(--ease-out);
+}
+.intel-metric-box.is-clickable:hover {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.08);
+  transform: translateY(-1px);
+}
+[data-theme="light"] .intel-metric-box.is-clickable:hover {
+  border-color: rgba(217, 119, 6, 0.45);
+  background: rgba(245, 158, 11, 0.09);
+}
+.intel-metric-hint {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--brand-hover);
+  margin-left: 6px;
+}
+[data-theme="light"] .intel-metric-hint {
+  color: var(--brand);
+}
+[data-domain="online"] .intel-metric-hint {
+  color: #FBBF24;
+}
+[data-theme="light"][data-domain="online"] .intel-metric-hint {
+  color: #B45309;
+}
+
+.cve-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+}
+.cve-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cve-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cve-comp-select {
+  width: auto;
+  height: 34px;
+  min-width: 140px;
+  max-width: 190px;
+  flex: 0 0 auto;
+  font-size: 12.5px;
+}
+.cve-search-input {
+  width: auto;
+  height: 34px;
+  flex: 1 1 220px;
+  max-width: 320px;
+  font-size: 12.5px;
+}
+.cve-row {
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-out);
+}
+.cve-row:hover {
+  background: var(--bg-hover);
+}
+.cve-row-title {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 440px;
+}
+.cve-source-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.cve-source-tag.src-osv {
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+  border: 1px solid var(--brand-border);
+}
+[data-theme="light"] .cve-source-tag.src-osv {
+  color: var(--brand);
+}
+.cve-source-tag.src-kev {
+  background: var(--crimson-bg);
+  color: var(--crimson);
+  border: 1px solid var(--crimson-border);
+}
+.cve-source-tag.src-seed {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+.cve-ref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.cve-ref-link {
+  font-size: 12px;
+  color: var(--brand-hover);
+  text-decoration: none;
+  word-break: break-all;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+.cve-ref-link:hover {
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+[data-theme="light"] .cve-ref-link {
+  color: var(--brand);
+}
+.cve-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.cve-meta-cell {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  padding: 9px 11px;
+}
+.cve-meta-label {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+.cve-meta-val {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.cve-backport-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.cve-backport-table th,
+.cve-backport-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.cve-backport-table tr:last-child td {
+  border-bottom: none;
+}

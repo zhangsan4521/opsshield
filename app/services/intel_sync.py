@@ -233,6 +233,113 @@ def get_intel_status() -> Dict[str, Any]:
     }
 
 
+def list_public_cves(
+    q: str = "",
+    source: str = "",
+    component: str = "",
+    severity: str = "",
+    kev_only: bool = False,
+) -> Dict[str, Any]:
+    """List and filter public CVE advisories (OSV.dev + CISA KEV + seed rules) from the active runtime catalog."""
+    cat = load_runtime_catalog()
+    advisories = cat.get("advisories", [])
+
+    osv_count = sum(1 for a in advisories if str(a.get("source", "")) == "OSV.dev")
+    kev_count = sum(1 for a in advisories if bool(a.get("kev_exploited")))
+    seed_count = sum(1 for a in advisories if str(a.get("source", "OpsShield-Seed")) == "OpsShield-Seed")
+    public_count = sum(
+        1
+        for a in advisories
+        if str(a.get("source", "")) in ("OSV.dev", "CISA KEV") or bool(a.get("kev_exploited"))
+    )
+    components = sorted({str(a.get("component", "")).lower() for a in advisories if a.get("component")})
+
+    q_norm = (q or "").strip().lower()
+    src_norm = (source or "").strip()
+    comp_norm = (component or "").strip().lower()
+    sev_norm = (severity or "").strip().lower()
+
+    items: List[Dict[str, Any]] = []
+    for a in advisories:
+        item_src = str(a.get("source", "OpsShield-Seed"))
+        item_kev = bool(a.get("kev_exploited"))
+        item_comp = str(a.get("component", "")).lower()
+        item_sev = str(a.get("severity", "medium")).lower()
+
+        if kev_only and not item_kev:
+            continue
+        if src_norm and src_norm.lower() != "all":
+            if src_norm.lower() == "public":
+                if item_src not in ("OSV.dev", "CISA KEV") and not item_kev:
+                    continue
+            elif src_norm.lower() == "kev":
+                if not item_kev:
+                    continue
+            elif item_src.lower() != src_norm.lower():
+                continue
+        if comp_norm and comp_norm != "all" and item_comp != comp_norm:
+            continue
+        if sev_norm and sev_norm != "all" and item_sev != sev_norm:
+            continue
+        if q_norm:
+            haystack = " ".join(
+                str(a.get(k, "") or "")
+                for k in ("cve_id", "osv_id", "component", "title", "rationale", "fixed_version", "affected_below")
+            ).lower()
+            if q_norm not in haystack:
+                continue
+
+        items.append(
+            {
+                "cve_id": str(a.get("cve_id", "")),
+                "osv_id": str(a.get("osv_id", "") or ""),
+                "component": item_comp,
+                "cvss": float(a.get("cvss") or 0.0),
+                "severity": item_sev,
+                "title": str(a.get("title", "") or ""),
+                "affected_below": str(a.get("affected_below", "") or ""),
+                "fixed_version": str(a.get("fixed_version", "") or ""),
+                "backport_fixed": dict(a.get("backport_fixed") or {}),
+                "default_patch_level": str(a.get("default_patch_level", "L1") or "L1"),
+                "cluster_patch_level": str(a.get("cluster_patch_level", "L1") or "L1"),
+                "os_families": list(a.get("os_families") or []),
+                "match_mode": str(a.get("match_mode", "version") or "version"),
+                "kev_exploited": item_kev,
+                "kev_date_added": str(a.get("kev_date_added", "") or ""),
+                "kev_ransomware": str(a.get("kev_ransomware", "") or ""),
+                "source": item_src,
+                "published_at": str(a.get("published_at", "") or ""),
+                "references": list(a.get("references") or []),
+                "rationale": str(a.get("rationale", "") or ""),
+            }
+        )
+
+    items.sort(
+        key=lambda x: (
+            1 if x["kev_exploited"] else 0,
+            x["cvss"],
+            x["published_at"],
+            x["cve_id"],
+        ),
+        reverse=True,
+    )
+
+    return {
+        "catalog_version": cat["catalog_version"],
+        "updated_at": cat["updated_at"],
+        "total": len(advisories),
+        "filtered_count": len(items),
+        "facets": {
+            "osv_count": osv_count,
+            "kev_count": kev_count,
+            "seed_count": seed_count,
+            "public_count": public_count,
+            "components": components,
+        },
+        "items": items,
+    }
+
+
 def _calc_cvss3_base_score(vector: str) -> Optional[float]:
     """Compute CVSS v3.0/v3.1 base score from a CVSS vector string."""
     if not vector or "CVSS:3." not in vector:
