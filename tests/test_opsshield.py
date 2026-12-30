@@ -553,9 +553,9 @@ def test_v2_intelligence_mission_waves_and_blast_radius(client: TestClient):
     assert ex_data["wave_id"] == "wave_1"
     assert len(ex_data["generated_scripts"]) >= 1
 
-    # 4. Version bumped to 2.0.1
+    # 4. Version bumped to 2.0.2
     health = client.get("/api/health").json()
-    assert health["version"] == "2.0.1"
+    assert health["version"] == "2.0.2"
 
 
 def test_v2_copilot_offline_queries_and_llm_config_redaction(client: TestClient):
@@ -732,7 +732,7 @@ def test_windows_tray_lifecycle():
     ico = Path(__file__).resolve().parent.parent / "packaging" / "assets" / "opsshield.ico"
     tray = WinTrayIcon(
         url="http://127.0.0.1:8090",
-        version="2.0.1",
+        version="2.0.2",
         on_open=lambda: None,
         on_exit=lambda: None,
         ico_path=ico if ico.is_file() else None,
