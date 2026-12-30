@@ -246,6 +246,41 @@ def run_self_test() -> int:
             pass
 
 
+def _ensure_stdio_streams() -> Optional[Path]:
+    """Ensure sys.stdout/sys.stderr are valid writable streams in PyInstaller windowed (console=False) mode."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return None
+    log_path: Optional[Path] = None
+    try:
+        log_dir = get_data_dir()
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "opsshield.log"
+        log_file = open(log_path, "a", encoding="utf-8", errors="replace", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = log_file
+        if sys.stderr is None:
+            sys.stderr = log_file
+    except Exception:
+        devnull = open(os.devnull, "w", encoding="utf-8")
+        if sys.stdout is None:
+            sys.stdout = devnull
+        if sys.stderr is None:
+            sys.stderr = devnull
+    return log_path
+
+
+def _show_error_dialog(title: str, message: str) -> None:
+    """Display a native Windows message box when running frozen without a console."""
+    if sys.platform != "win32" or not is_frozen():
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, title, 0x10)  # MB_ICONERROR
+    except Exception:
+        pass
+
+
 def _is_opsshield_healthy(host: str, port: int, timeout: float = 0.8) -> bool:
     url = f"http://{host}:{port}/api/health"
     try:
@@ -334,11 +369,13 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.self_test:
+        _ensure_stdio_streams()
         sys.exit(run_self_test())
 
     if args.data_dir:
         set_data_dir(args.data_dir)
 
+    log_path = _ensure_stdio_streams()
     desktop_mode = bool(args.desktop or (is_frozen() and not args.no_browser))
     explicit_port = args.port is not None
     probe_host = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
@@ -369,9 +406,15 @@ def main() -> None:
 
     if selected_port is None:
         target_port_desc = args.port if explicit_port else str(FALLBACK_PORTS)
-        print(f"[ERROR] 端口 {args.host}:{target_port_desc} 无法监听 ({last_exc})。")
-        print("        若为 Windows WinError 10013，请运行 `netsh interface ipv4 show excludedportrange protocol=tcp` 检查 Hyper-V/WinNAT 保留段，")
-        print("        并改用空闲端口启动，例如：run_server.py --host 0.0.0.0 --port 8890")
+        err_msg = (
+            f"端口 {args.host}:{target_port_desc} 无法监听 ({last_exc})。\n"
+            "若为 Windows WinError 10013，请运行 `netsh interface ipv4 show excludedportrange protocol=tcp` 检查保留段，"
+            "或使用 `--port 8890` 指定其他空闲端口。"
+        )
+        print(f"[ERROR] {err_msg}")
+        if desktop_mode:
+            log_hint = f"\n\n日志：{log_path}" if log_path else ""
+            _show_error_dialog("OpsShield 御盾启动失败", f"{err_msg}{log_hint}")
         sys.exit(1)
 
     url = f"http://{probe_host}:{selected_port}"
@@ -392,13 +435,20 @@ def main() -> None:
     print(f"OpsShield · 御盾正在启动: {url}")
     print(f"数据目录: {get_data_dir()}")
     if desktop_mode:
-        print("提示：关闭本窗口或按 Ctrl+C 可停止本地后台服务。")
+        print("提示：已无黑框后台运行，可双击「停止御盾桌面版.bat」或在任务管理器结束 OpsShield.exe。")
 
     import uvicorn
     from app.main import app as fastapi_app
 
     use_colors = bool(sys.stdout and getattr(sys.stdout, "isatty", lambda: False)())
-    uvicorn.run(fastapi_app, host=args.host, port=selected_port, reload=False, log_level="info", use_colors=use_colors)
+    try:
+        uvicorn.run(fastapi_app, host=args.host, port=selected_port, reload=False, log_level="info", use_colors=use_colors)
+    except Exception as exc:
+        print(f"[ERROR] 服务运行异常退出: {exc}")
+        if desktop_mode:
+            log_hint = f"\n\n日志：{log_path}" if log_path else ""
+            _show_error_dialog("OpsShield 御盾运行异常", f"{exc}{log_hint}")
+        raise
 
 
 if __name__ == "__main__":
