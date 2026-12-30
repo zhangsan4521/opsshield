@@ -553,9 +553,9 @@ def test_v2_intelligence_mission_waves_and_blast_radius(client: TestClient):
     assert ex_data["wave_id"] == "wave_1"
     assert len(ex_data["generated_scripts"]) >= 1
 
-    # 4. Version bumped to 2.0.0
+    # 4. Version bumped to 2.0.1
     health = client.get("/api/health").json()
-    assert health["version"] == "2.0.0"
+    assert health["version"] == "2.0.1"
 
 
 def test_v2_copilot_offline_queries_and_llm_config_redaction(client: TestClient):

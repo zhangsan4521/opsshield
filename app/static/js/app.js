@@ -231,8 +231,8 @@ window.OpsShield = window.OpsShield || {};
     currentMode = isOnline ? "online" : "intranet";
     document.documentElement.setAttribute("data-domain", isOnline ? "online" : "offline");
     document.title = isOnline
-      ? "[外网联网端] OpsShield 御盾 2.0 — 公网情报与备包工坊"
-      : "[内网离线端] OpsShield 御盾 2.0 — 零中断热修复平台";
+      ? "[外网联网端] OpsShield 御盾 2.0.1 — 公网情报与备包工坊"
+      : "[内网离线端] OpsShield 御盾 2.0.1 — 零中断热修复平台";
 
     const btnOffline = document.getElementById("btnModeOffline");
     const btnOnline = document.getElementById("btnModeOnline");
