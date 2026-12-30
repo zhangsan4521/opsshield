@@ -9,6 +9,7 @@ ICON_PATH = ROOT / "packaging" / "assets" / "opsshield.ico"
 datas = [
     (str(ROOT / "app" / "static"), "app/static"),
     (str(ROOT / "app" / "data" / "vuln_catalog.json"), "app/data"),
+    (str(ICON_PATH), "app/static"),
 ]
 
 hiddenimports = [
@@ -34,6 +35,7 @@ hiddenimports = [
     "app",
     "app.main",
     "app.paths",
+    "app.win_tray",
     "app.database",
     "app.schemas",
     "app.services",

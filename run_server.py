@@ -418,7 +418,8 @@ def main() -> None:
         sys.exit(1)
 
     url = f"http://{probe_host}:{selected_port}"
-    if not args.no_browser:
+    skip_browser_open = os.environ.get("OPSSHIELD_SKIP_BROWSER_OPEN") == "1"
+    if not args.no_browser and not skip_browser_open:
         def _open_when_ready() -> None:
             deadline = time.time() + 12.0
             while time.time() < deadline:
@@ -434,21 +435,68 @@ def main() -> None:
 
     print(f"OpsShield · 御盾正在启动: {url}")
     print(f"数据目录: {get_data_dir()}")
-    if desktop_mode:
-        print("提示：已无黑框后台运行，可双击「停止御盾桌面版.bat」或在任务管理器结束 OpsShield.exe。")
 
     import uvicorn
+    from app import __version__
     from app.main import app as fastapi_app
+    from app.paths import get_resource_root
 
     use_colors = bool(sys.stdout and getattr(sys.stdout, "isatty", lambda: False)())
+    config = uvicorn.Config(fastapi_app, host=args.host, port=selected_port, reload=False, log_level="info", use_colors=use_colors)
+    server = uvicorn.Server(config)
+
+    tray = None
+    if sys.platform == "win32" and desktop_mode and not args.no_browser:
+        try:
+            from app.win_tray import WinTrayIcon
+
+            ico_candidates = [
+                get_resource_root() / "app" / "static" / "opsshield.ico",
+                get_resource_root() / "packaging" / "assets" / "opsshield.ico",
+            ]
+            ico_path = next((p for p in ico_candidates if p.is_file()), None)
+
+            def _request_shutdown() -> None:
+                print("[INFO] 收到托盘退出指令，正在彻底关闭 OpsShield 后台进程...")
+                server.should_exit = True
+
+                def _failsafe() -> None:
+                    time.sleep(3.0)
+                    os._exit(0)
+
+                threading.Thread(target=_failsafe, daemon=True).start()
+
+            tray = WinTrayIcon(
+                url=url,
+                version=__version__,
+                on_open=lambda: _open_desktop_window(url),
+                on_exit=_request_shutdown,
+                ico_path=ico_path,
+                log_path=log_path or (get_data_dir() / "opsshield.log"),
+                show_balloon=not skip_browser_open,
+            )
+            if tray.start():
+                print("[INFO] Windows 系统托盘图标已启动（右下角右键可彻底退出 OpsShield）")
+            else:
+                print("[WARN] Windows 系统托盘图标未能创建，仍可通过「停止御盾桌面版.bat」退出。")
+        except Exception as exc:
+            print(f"[WARN] 启动系统托盘图标失败: {exc}")
+            tray = None
+
+    if desktop_mode:
+        print("提示：已无黑框后台运行；关闭窗口后可通过右下角托盘图标重开或彻底退出。")
+
     try:
-        uvicorn.run(fastapi_app, host=args.host, port=selected_port, reload=False, log_level="info", use_colors=use_colors)
+        server.run()
     except Exception as exc:
         print(f"[ERROR] 服务运行异常退出: {exc}")
         if desktop_mode:
             log_hint = f"\n\n日志：{log_path}" if log_path else ""
             _show_error_dialog("OpsShield 御盾运行异常", f"{exc}{log_hint}")
         raise
+    finally:
+        if tray is not None:
+            tray.stop()
 
 
 if __name__ == "__main__":
