@@ -34,17 +34,27 @@ if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
 
 Copy-Item -Recurse -Force (Join-Path $DistRaw "OpsShield") $OutDir
 
-# Desktop launcher BAT (ASCII safe for cmd.exe; chcp 65001 enables crisp UTF-8 Chinese logs)
+# Desktop launcher BAT (ASCII safe; `start ""` exits cmd immediately so no black window stays open)
 $LaunchBat = @'
 @echo off
-chcp 65001 >nul
-set PYTHONUTF8=1
-set PYTHONIOENCODING=utf-8
-title OpsShield
 cd /d "%~dp0"
-"%~dp0OpsShield.exe" --desktop
+start "" "%~dp0OpsShield.exe" --desktop
 '@
 [System.IO.File]::WriteAllText((Join-Path $OutDir "启动御盾桌面版.bat"), $LaunchBat.Replace("`r`n", "`n").Replace("`n", "`r`n"), [System.Text.Encoding]::ASCII)
+
+# Stop background service BAT (since there is no console window to close)
+$StopBat = @'
+@echo off
+chcp 65001 >nul
+taskkill /F /IM OpsShield.exe >nul 2>&1
+if %errorlevel%==0 (
+  echo OpsShield background service stopped.
+) else (
+  echo OpsShield is not running.
+)
+timeout /t 2 >nul
+'@
+[System.IO.File]::WriteAllText((Join-Path $OutDir "停止御盾桌面版.bat"), $StopBat.Replace("`r`n", "`n").Replace("`n", "`r`n"), [System.Text.Encoding]::ASCII)
 
 # Create desktop shortcut BAT (single-quoted here-string prevents PowerShell expanding $ws/$desk/$lnk)
 $ShortcutBat = @'
@@ -63,12 +73,16 @@ $Readme = @"
 OpsShield · 御盾 — Windows x64 桌面便携版 (v$Version)
 ====================================================
 
-一、快速启动
+一、快速启动（无黑框 + 右下角托盘守护）
 1. 直接双击「OpsShield.exe」或「启动御盾桌面版.bat」。
-   - 自动启动本地后端服务（默认端口 8090，若被占用或处于 Windows 保留段将自动切换至 8890-18890 空闲端口）。
+   - 无黑色控制台窗口，后台自动启动本地服务并在任务栏右下角显示御盾托盘图标。
    - 自动检测单实例：若已在运行，重复双击不会重复启动，而是直接打开窗口。
    - 自动优先调用 Microsoft Edge / Google Chrome 以无地址栏独立 App 桌面窗口打开（若均未安装则打开默认浏览器）。
-2. 关闭启动控制台窗口或按 Ctrl+C 即可停止后台服务。
+2. 关闭窗口后，程序继续在任务栏右下角托盘图标中运行：
+   - 左键或双击右下角御盾图标：随时重新打开控制台窗口。
+   - 右键右下角御盾图标 →「彻底退出 OpsShield」：彻底结束后台进程并移除图标。
+   - 也可随时双击「停止御盾桌面版.bat」一键停止后台进程。
+3. 运行日志默认写入 `data\opsshield.log`（只读目录时为 `%LOCALAPPDATA%\OpsShield\data\opsshield.log`）。
 
 二、创建桌面快捷方式
 双击运行「创建桌面快捷方式.bat」，即可在桌面生成带御盾图标的「OpsShield.lnk」。
@@ -95,9 +109,22 @@ OpsShield · 御盾 — Windows x64 桌面便携版 (v$Version)
 
 Write-Host "[4/5] Running self-test on packaged OpsShield.exe..." -ForegroundColor Cyan
 $ExePath = Join-Path $OutDir "OpsShield.exe"
-& $ExePath --self-test
-if ($LASTEXITCODE -ne 0) {
-    throw "Packaged OpsShield.exe --self-test failed with code $LASTEXITCODE"
+$StOut = Join-Path $DistDir "_selftest_stdout.log"
+$StErr = Join-Path $DistDir "_selftest_stderr.log"
+if (Test-Path $StOut) { Remove-Item -Force $StOut }
+if (Test-Path $StErr) { Remove-Item -Force $StErr }
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+$StProc = Start-Process -FilePath $ExePath -ArgumentList "--self-test" -Wait -PassThru -RedirectStandardOutput $StOut -RedirectStandardError $StErr
+if (Test-Path $StOut) { Get-Content -Encoding UTF8 $StOut }
+if (Test-Path $StErr) {
+    $errText = Get-Content -Raw -Encoding UTF8 $StErr
+    if ($errText) { Write-Host $errText -ForegroundColor Yellow }
+}
+$StExit = $StProc.ExitCode
+Remove-Item -Force -ErrorAction SilentlyContinue $StOut, $StErr
+if ($StExit -ne 0) {
+    throw "Packaged OpsShield.exe --self-test failed with code $StExit"
 }
 
 # Remove any data directory created during self-test so zip stays completely clean

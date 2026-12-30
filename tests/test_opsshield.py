@@ -553,9 +553,9 @@ def test_v2_intelligence_mission_waves_and_blast_radius(client: TestClient):
     assert ex_data["wave_id"] == "wave_1"
     assert len(ex_data["generated_scripts"]) >= 1
 
-    # 4. Version bumped to 2.0.0
+    # 4. Version bumped to 2.0.2
     health = client.get("/api/health").json()
-    assert health["version"] == "2.0.0"
+    assert health["version"] == "2.0.2"
 
 
 def test_v2_copilot_offline_queries_and_llm_config_redaction(client: TestClient):
@@ -716,3 +716,33 @@ def test_public_cve_catalog_listing_and_filters(client: TestClient):
     src_data = src_resp.json()
     assert all(it["source"] == "OpsShield-Seed" for it in src_data["items"])
     assert src_data["filtered_count"] == data["facets"]["seed_count"]
+
+
+def test_windows_tray_lifecycle():
+    """Native Win32 system tray icon starts cleanly, registers icon, and exits cleanly on stop()."""
+    import sys
+    from pathlib import Path
+    import pytest
+
+    if sys.platform != "win32":
+        pytest.skip("Windows-only tray icon test")
+
+    from app.win_tray import WinTrayIcon
+
+    ico = Path(__file__).resolve().parent.parent / "packaging" / "assets" / "opsshield.ico"
+    tray = WinTrayIcon(
+        url="http://127.0.0.1:8090",
+        version="2.0.2",
+        on_open=lambda: None,
+        on_exit=lambda: None,
+        ico_path=ico if ico.is_file() else None,
+        show_balloon=False,
+    )
+    ok = tray.start(timeout=3.0)
+    try:
+        assert ok is True
+        assert tray.hwnd != 0
+        assert tray.icon_added is True
+    finally:
+        tray.stop(timeout=2.0)
+    assert tray.icon_added is False

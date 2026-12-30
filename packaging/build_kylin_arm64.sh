@@ -396,31 +396,158 @@ LOG_FILE="${DATA_DIR}/opsshield.log"
 PORT_FILE="${DATA_DIR}/opsshield.port"
 mkdir -p "${DATA_DIR}"
 
+find_browser() {
+    local b
+    for b in qaxbrowser-safe-stable qaxbrowser-safe qaxbrowser browser360-cn-stable chromium-browser chromium google-chrome microsoft-edge; do
+        if command -v "$b" >/dev/null 2>&1; then
+            command -v "$b"
+            return 0
+        fi
+    done
+    return 1
+}
+
+open_window() {
+    local url="$1"
+    local browser
+    if browser="$(find_browser)"; then
+        nohup "${browser}" --app="${url}" >/dev/null 2>&1 < /dev/null &
+    elif command -v xdg-open >/dev/null 2>&1; then
+        nohup xdg-open "${url}" >/dev/null 2>&1 < /dev/null &
+    else
+        echo "请在浏览器中打开: ${url}"
+    fi
+}
+
+notify_user() {
+    local title="$1"
+    local body="$2"
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send "${title}" "${body}" >/dev/null 2>&1 || true
+    fi
+}
+
+check_health() {
+    local port="$1"
+    "${PY_BIN}" -c "
+import json, sys, urllib.request
+try:
+    with urllib.request.urlopen('http://127.0.0.1:${port}/api/health', timeout=0.8) as r:
+        d = json.loads(r.read().decode('utf-8', 'ignore'))
+        sys.exit(0 if r.status == 200 and d.get('service') == 'OpsShield' else 1)
+except Exception:
+    sys.exit(1)
+" >/dev/null 2>&1
+}
+
+find_running_port() {
+    local p
+    if [[ -f "${PORT_FILE}" ]]; then
+        p="$(cat "${PORT_FILE}" 2>/dev/null || true)"
+        if [[ -n "${p}" ]] && check_health "${p}"; then
+            echo "${p}"
+            return 0
+        fi
+    fi
+    for p in 8090 8890 8891 8892 8893 8894 8895 18090 18890; do
+        if check_health "${p}"; then
+            echo "${p}"
+            return 0
+        fi
+    done
+    return 1
+}
+
 CMD="${1:-desktop}"
 if [[ $# -gt 0 ]]; then
     shift || true
 fi
 
-if [[ "${CMD}" == "stop" ]]; then
-    if [[ -f "${PID_FILE}" ]]; then
-        PID="$(cat "${PID_FILE}" 2>/dev/null || true)"
-        [[ -n "${PID}" ]] && kill "${PID}" 2>/dev/null || true
-        rm -f "${PID_FILE}" "${PORT_FILE}"
-    fi
-    pkill -f "${APP_DIR}/run_server.py" 2>/dev/null || true
-    echo "OpsShield 已停止。"
-    exit 0
-fi
+case "${CMD}" in
+    desktop)
+        if existing_port="$(find_running_port)"; then
+            echo "检测到 OpsShield 已在运行: http://127.0.0.1:${existing_port}"
+            open_window "http://127.0.0.1:${existing_port}"
+            exit 0
+        fi
 
-if [[ "${CMD}" == "--self-test" ]]; then
-    exec "${PY_BIN}" "${APP_DIR}/run_server.py" --data-dir "${DATA_DIR}" --self-test
-fi
+        TARGET_PORT="$("${PY_BIN}" -c "
+import socket
+for p in (8090, 8890, 8891, 8892, 8893, 8894, 8895, 18090, 18890):
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(('127.0.0.1', p))
+        s.close()
+        print(p)
+        break
+    except OSError:
+        continue
+")"
+        if [[ -z "${TARGET_PORT}" ]]; then
+            echo "[ERROR] 未找到可用监听端口 (8090, 8890-18890)。" >&2
+            notify_user "OpsShield 御盾启动失败" "未找到可用监听端口 (8090, 8890-18890)"
+            exit 1
+        fi
 
-if [[ "${CMD}" == "server" ]]; then
-    exec "${PY_BIN}" "${APP_DIR}/run_server.py" --data-dir "${DATA_DIR}" "$@"
-fi
+        echo "${TARGET_PORT}" > "${PORT_FILE}"
+        nohup "${PY_BIN}" "${APP_DIR}/run_server.py" \
+            --host 127.0.0.1 \
+            --port "${TARGET_PORT}" \
+            --data-dir "${DATA_DIR}" \
+            --no-browser \
+            >> "${LOG_FILE}" 2>&1 < /dev/null &
+        echo $! > "${PID_FILE}"
 
-exec "${PY_BIN}" "${APP_DIR}/run_server.py" --desktop --data-dir "${DATA_DIR}" "$@"
+        for _ in $(seq 1 40); do
+            if check_health "${TARGET_PORT}"; then
+                break
+            fi
+            sleep 0.25
+        done
+        if ! check_health "${TARGET_PORT}"; then
+            echo "[ERROR] OpsShield 启动超时，请查看日志: ${LOG_FILE}" >&2
+            notify_user "OpsShield 御盾启动超时" "请查看日志: ${LOG_FILE}"
+            tail -n 30 "${LOG_FILE}" >&2 || true
+            exit 1
+        fi
+        open_window "http://127.0.0.1:${TARGET_PORT}"
+        ;;
+    stop)
+        if [[ -f "${PID_FILE}" ]]; then
+            PID="$(cat "${PID_FILE}" 2>/dev/null || true)"
+            if [[ -n "${PID}" ]] && kill -0 "${PID}" 2>/dev/null; then
+                kill "${PID}" 2>/dev/null || true
+                sleep 0.5
+                kill -9 "${PID}" 2>/dev/null || true
+            fi
+            rm -f "${PID_FILE}"
+        fi
+        pkill -f "${APP_DIR}/run_server.py" 2>/dev/null || true
+        rm -f "${PORT_FILE}"
+        echo "OpsShield 已停止。"
+        notify_user "OpsShield 御盾" "后台服务已停止。"
+        ;;
+    status)
+        if running_port="$(find_running_port)"; then
+            echo "OpsShield 运行中: http://127.0.0.1:${running_port}"
+            echo "数据目录: ${DATA_DIR}"
+            echo "日志文件: ${LOG_FILE}"
+        else
+            echo "OpsShield 未运行。"
+            exit 1
+        fi
+        ;;
+    server)
+        exec "${PY_BIN}" "${APP_DIR}/run_server.py" --data-dir "${DATA_DIR}" "$@"
+        ;;
+    --self-test)
+        exec "${PY_BIN}" "${APP_DIR}/run_server.py" --data-dir "${DATA_DIR}" --self-test
+        ;;
+    *)
+        exec "${PY_BIN}" "${APP_DIR}/run_server.py" --data-dir "${DATA_DIR}" "${CMD}" "$@"
+        ;;
+esac
 EOF
 chmod 0755 "${PORTABLE_DIR}/opsshield-desktop.sh"
 
@@ -429,12 +556,26 @@ cat > "${PORTABLE_DIR}/OpsShield.desktop" <<'EOF'
 Version=1.0
 Type=Application
 Name=OpsShield 御盾（便携版）
-Exec=sh -c 'cd "$(dirname "$1")" && ./opsshield-desktop.sh' _ %k
+Exec=sh -c 'cd "$(dirname "$1")" && ./opsshield-desktop.sh desktop' _ %k
 Icon=opsshield
-Terminal=true
+Terminal=false
 Categories=System;Security;Utility;
+StartupNotify=true
 EOF
 chmod 0755 "${PORTABLE_DIR}/OpsShield.desktop"
+
+cat > "${PORTABLE_DIR}/停止御盾桌面版.desktop" <<'EOF'
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=停止 OpsShield 御盾
+Exec=sh -c 'cd "$(dirname "$1")" && ./opsshield-desktop.sh stop' _ %k
+Icon=opsshield
+Terminal=false
+Categories=System;Security;Utility;
+StartupNotify=false
+EOF
+chmod 0755 "${PORTABLE_DIR}/停止御盾桌面版.desktop"
 
 cat > "${PORTABLE_DIR}/使用说明.txt" <<EOF
 OpsShield · 御盾 — 银河麒麟桌面版 V10 ARM64 (aarch64) 便携版 (v${VERSION})
@@ -444,18 +585,20 @@ OpsShield · 御盾 — 银河麒麟桌面版 V10 ARM64 (aarch64) 便携版 (v${
 - 适用平台：银河麒麟桌面操作系统 V10（飞腾/鲲鹏 ARM64 / aarch64，glibc >= 2.28）
 - 内置离线 Python 3.11.18 ARM64 运行时与全部依赖，断网零依赖直接运行。
 
-二、启动方式
-1. 终端启动（推荐，自动拉起奇安信/360/Chromium 独立 App 窗口）：
-   ./opsshield-desktop.sh
-2. 局域网服务模式：
+二、启动与停止（无黑框后台静默启动）
+1. 双击「OpsShield.desktop」或运行 ./opsshield-desktop.sh：
+   - 无黑色终端窗口，后台静默启动服务并自动拉起奇安信/360/Chromium 独立 App 窗口。
+   - 若已在运行，重复双击直接唤起桌面窗口，不会重复启动进程。
+2. 停止后台服务：双击「停止御盾桌面版.desktop」或运行 ./opsshield-desktop.sh stop。
+3. 查看运行状态 / 局域网服务 / 自检：
+   ./opsshield-desktop.sh status
    ./opsshield-desktop.sh server --host 0.0.0.0 --port 8090
-3. 离线 9 项全链路自检：
    ./opsshield-desktop.sh --self-test
-4. 数据默认存放在同级 data/ 目录。
+4. 数据与运行日志默认存放在同级 data/ 目录（日志：data/opsshield.log）。
 
 三、如使用 .deb 安装包
    sudo dpkg -i opsshield_${VERSION}_arm64.deb
-   安装后可直接点击桌面图标/开始菜单启动，或在终端运行：
+   安装后可直接点击桌面图标/开始菜单无黑框启动，或在终端运行：
    opsshield desktop    # 启动桌面窗口
    opsshield status     # 查看状态
    opsshield stop       # 停止后台服务
@@ -541,7 +684,7 @@ if max_glibc > (2, 31):
 print("AUDIT PASSED: 100% ARM aarch64, GLIBC <= 2.31")
 PYEOF
 
-echo "--- Line ending audit (must be pure LF) ---"
+echo "--- Line ending & windowless desktop entry audit ---"
 for f in \
     "${OPT_DIR}/opsshield-launcher.sh" \
     "${PKGROOT}/usr/share/applications/opsshield.desktop" \
@@ -549,13 +692,23 @@ for f in \
     "${PKGROOT}/DEBIAN/postinst" \
     "${PKGROOT}/DEBIAN/prerm" \
     "${PORTABLE_DIR}/opsshield-desktop.sh" \
-    "${PORTABLE_DIR}/OpsShield.desktop"; do
+    "${PORTABLE_DIR}/OpsShield.desktop" \
+    "${PORTABLE_DIR}/停止御盾桌面版.desktop"; do
     if grep -q $'\r' "$f"; then
         echo "[ERROR] CRLF detected in $f" >&2
         exit 4
     fi
 done
-echo "LF CHECK PASSED"
+for df in \
+    "${PKGROOT}/usr/share/applications/opsshield.desktop" \
+    "${PORTABLE_DIR}/OpsShield.desktop" \
+    "${PORTABLE_DIR}/停止御盾桌面版.desktop"; do
+    if ! grep -q "^Terminal=false$" "$df" || grep -q "^Terminal=true" "$df"; then
+        echo "[ERROR] Expected Terminal=false in $df" >&2
+        exit 5
+    fi
+done
+echo "LF CHECK & WINDOWLESS DESKTOP CHECK PASSED"
 
 rm -rf "${BUILD_ROOT}"
 echo "SUCCESS: Built ${DEB_OUT} and ${TAR_OUT}"
